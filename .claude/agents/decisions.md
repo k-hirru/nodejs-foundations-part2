@@ -93,9 +93,9 @@ Affects: auth controller, token storage, security posture.
 
 Options: `prisma/seed.ts` via `prisma db seed`, dedicated `npm run seed` script, or Docker init SQL.
 
-**Decision**: —  
-**Decided by**: —  
-**Date**: —
+**Decision**: `api/prisma/seed.ts` run via `npx prisma db seed` (hooked through `"prisma.seed"` in `api/package.json`). Uses `upsert` with fixed UUIDs for idempotency. A separate `api/tsconfig.seed.json` extends the main tsconfig with `rootDir: "."` so ts-node can compile the file outside `src/`.  
+**Decided by**: Session, 2026-05-15.  
+**Date**: 2026-05-15.
 
 ---
 
