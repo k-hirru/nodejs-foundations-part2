@@ -26,6 +26,9 @@ api/src/
   app.ts         — Express app; globalErrorHandler registered last
   index.ts       — entry point; binds to PORT
 
+api/tests/
+  integration/   — Postman collections (.postman_collection.json) and future Jest integration tests
+
 worker/src/
   processors/    — BullMQ job processor functions
   lib/           — redis client, logger
@@ -33,7 +36,8 @@ worker/src/
 ```
 
 **New API route**: controller in `controllers/`, router in `routes/`, mounted in `app.ts`.  
-**New background job**: processor in `worker/src/processors/`, registered in `worker/src/index.ts`.
+**New background job**: processor in `worker/src/processors/`, registered in `worker/src/index.ts`.  
+**New Postman collection**: `api/tests/integration/<name>.postman_collection.json`.
 
 ---
 

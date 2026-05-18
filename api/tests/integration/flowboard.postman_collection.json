@@ -1,0 +1,433 @@
+{
+  "info": {
+    "name": "FlowBoard API",
+    "_postman_id": "fb000001-0000-0000-0000-000000000001",
+    "description": "Full endpoint coverage for FlowBoard.\n\nRun folders in order: Health → Boards → Tasks → Error Handling.\nBoards and Tasks folders chain requests using collection variables (createdBoardId, createdTaskId) set by the POST responses.\n\nSeed data required: run `docker compose exec api npx prisma db seed` before executing.\n\nBase URL default: http://localhost (nginx → api:3000).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl",       "value": "http://localhost",                        "type": "string" },
+    { "key": "seedUserId",    "value": "00000000-0000-0000-0000-000000000001",    "type": "string" },
+    { "key": "seedBoardId",   "value": "00000000-0000-0000-0000-000000000010",    "type": "string" },
+    { "key": "seedTaskId",    "value": "00000000-0000-0000-0000-000000000100",    "type": "string" },
+    { "key": "createdBoardId","value": "",                                         "type": "string" },
+    { "key": "createdTaskId", "value": "",                                         "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "item": [
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Envelope: success true, message OK', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.message).to.equal('OK');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Boards",
+      "item": [
+        {
+          "name": "GET /api/v1/boards — list all",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Envelope: success true, data is array', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /api/v1/boards — create",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Postman Test Board\",\n  \"ownerId\": \"{{seedUserId}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Envelope: success true, data has id/name/ownerId', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.data.id).to.be.a('string');",
+                  "  pm.expect(j.data.name).to.equal('Postman Test Board');",
+                  "  pm.expect(j.data.ownerId).to.equal(pm.collectionVariables.get('seedUserId'));",
+                  "  pm.collectionVariables.set('createdBoardId', j.data.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/v1/boards/:id — get by seed ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards/{{seedBoardId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "{{seedBoardId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Envelope: success true, data.id matches requested ID', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.data.id).to.equal(pm.collectionVariables.get('seedBoardId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /api/v1/boards/:id — delete created board",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards/{{createdBoardId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "{{createdBoardId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));",
+                  "pm.test('Body is empty', () => pm.expect(pm.response.text()).to.equal(''));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Tasks",
+      "item": [
+        {
+          "name": "POST /api/v1/tasks — create",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Postman Test Task\",\n  \"description\": \"Created by Postman collection\",\n  \"priority\": \"HIGH\",\n  \"boardId\": \"{{seedBoardId}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tasks",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Envelope: success true, data has expected fields', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.data.id).to.be.a('string');",
+                  "  pm.expect(j.data.title).to.equal('Postman Test Task');",
+                  "  pm.expect(j.data.priority).to.equal('HIGH');",
+                  "  pm.expect(j.data.status).to.equal('TODO');",
+                  "  pm.collectionVariables.set('createdTaskId', j.data.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/v1/tasks/:id — get by seed ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tasks/{{seedTaskId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "{{seedTaskId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Envelope: success true, data.id matches requested ID', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.data.id).to.equal(pm.collectionVariables.get('seedTaskId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/v1/tasks/:id — update created task",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Updated by Postman\",\n  \"priority\": \"LOW\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tasks/{{createdTaskId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "{{createdTaskId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Envelope: success true, data reflects updates', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.data.title).to.equal('Updated by Postman');",
+                  "  pm.expect(j.data.priority).to.equal('LOW');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /api/v1/tasks/:id — delete created task",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tasks/{{createdTaskId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "{{createdTaskId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));",
+                  "pm.test('Body is empty', () => pm.expect(pm.response.text()).to.equal(''));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Error Handling — globalErrorHandler",
+      "description": "Verifies that all error paths return the standard envelope:\n{ success: false, message: string, code: string }",
+      "item": [
+        {
+          "name": "404 — Board not found (BOARD_NOT_FOUND)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards/00000000-0000-0000-0000-000000000000",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "00000000-0000-0000-0000-000000000000"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Error envelope shape is correct', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.message).to.be.a('string').and.not.empty;",
+                  "  pm.expect(j.code).to.equal('BOARD_NOT_FOUND');",
+                  "});",
+                  "pm.test('No data field on error response', () => {",
+                  "  pm.expect(pm.response.json()).to.not.have.property('data');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "404 — Task not found (TASK_NOT_FOUND)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tasks/00000000-0000-0000-0000-000000000000",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "00000000-0000-0000-0000-000000000000"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 404', () => pm.response.to.have.status(404));",
+                  "pm.test('Error envelope shape is correct', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.message).to.be.a('string').and.not.empty;",
+                  "  pm.expect(j.code).to.equal('TASK_NOT_FOUND');",
+                  "});",
+                  "pm.test('No data field on error response', () => {",
+                  "  pm.expect(pm.response.json()).to.not.have.property('data');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "422 — Validation error on POST /boards (missing name)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"ownerId\": \"{{seedUserId}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 422', () => pm.response.to.have.status(422));",
+                  "pm.test('Error envelope shape is correct', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.message).to.be.a('string').and.not.empty;",
+                  "  pm.expect(j.code).to.equal('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "400 — Invalid UUID param on GET /boards/:id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards/not-a-uuid",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "not-a-uuid"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error envelope shape is correct', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.message).to.be.a('string').and.not.empty;",
+                  "  pm.expect(j.code).to.equal('INVALID_ID');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
