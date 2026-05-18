@@ -140,6 +140,8 @@ router.post('/', validateBody(createTaskSchema), createHandler);
 - Add model → `npx prisma migrate dev --name <migration-name>` (dev) or `npx prisma migrate deploy` (prod)
 - After schema change: `npm run db:generate` to regenerate the client
 - Prisma client singleton: `api/src/lib/db.ts` (one shared instance, not `new PrismaClient()` per request)
+- Seed script: `api/prisma/seed.ts` — run via `npx prisma db seed` (inside container: `docker compose exec api npx prisma db seed`). Uses `upsert` with fixed UUIDs for idempotency.
+- `api/tsconfig.seed.json` extends the main tsconfig with `rootDir: "."` so ts-node can compile files outside `src/`. Any future script in `prisma/` should be compiled with `--project tsconfig.seed.json`. Both `tsconfig.json` and `tsconfig.seed.json` must be listed in the Dockerfile `COPY` lines for both builder and runner stages.
 
 ---
 
