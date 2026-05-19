@@ -2,6 +2,7 @@ import express from 'express';
 import type { Application, Request, Response } from 'express';
 import { globalErrorHandler } from './errors/AppError.js';
 import tasksRouter from './routes/tasks.js';
+import boardsRouter from './routes/boards.js';
 
 const app: Application = express();
 
@@ -12,6 +13,7 @@ app.get('/health', (_req: Request, res: Response): void => {
 });
 
 app.use('/api/v1/tasks', tasksRouter);
+app.use('/api/v1/boards', boardsRouter);
 
 app.use(globalErrorHandler);
 
