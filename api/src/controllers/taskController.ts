@@ -41,8 +41,13 @@ export async function createTask(
 ): Promise<void> {
   try {
     const { title, description, priority, boardId } = req.body;
-    const task = await db.task.create({
-      data: { title, description, priority, boardId },
+    const { userId } = res.locals.user;
+    const task = await db.$transaction(async (tx) => {
+      const t = await tx.task.create({ data: { title, description, priority, boardId } });
+      await tx.auditLog.create({
+        data: { userId, action: 'CREATE', entity: 'Task', entityId: t.id },
+      });
+      return t;
     });
     res.status(201).json({ success: true, data: task });
   } catch (err: unknown) {
@@ -58,9 +63,13 @@ export async function updateTask(
   try {
     const id = parseTaskId(req.params);
     const { title, priority } = req.body;
-    const task = await db.task.update({
-      where: { id },
-      data: { title, priority },
+    const { userId } = res.locals.user;
+    const task = await db.$transaction(async (tx) => {
+      const t = await tx.task.update({ where: { id }, data: { title, priority } });
+      await tx.auditLog.create({
+        data: { userId, action: 'UPDATE', entity: 'Task', entityId: t.id },
+      });
+      return t;
     });
     res.json({ success: true, data: task });
   } catch (err: unknown) {
@@ -79,7 +88,13 @@ export async function deleteTask(
 ): Promise<void> {
   try {
     const id = parseTaskId(req.params);
-    await db.task.delete({ where: { id } });
+    const { userId } = res.locals.user;
+    await db.$transaction(async (tx) => {
+      await tx.task.delete({ where: { id } });
+      await tx.auditLog.create({
+        data: { userId, action: 'DELETE', entity: 'Task', entityId: id },
+      });
+    });
     res.status(204).send();
   } catch (err: unknown) {
     if (isP2025(err)) {

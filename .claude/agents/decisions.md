@@ -82,9 +82,9 @@ Affects: JWT payload shape `IUserPayload`, authorization middleware, Prisma sche
 
 Affects: auth controller, token storage, security posture.
 
-**Decision**: —  
-**Decided by**: —  
-**Date**: —
+**Decision**: Access token only for now. `/auth/register` and `/auth/login` return `{ accessToken }`. Refresh token rotation deferred to a future session.  
+**Decided by**: Session, 2026-05-19.  
+**Date**: 2026-05-19.
 
 ---
 
