@@ -134,7 +134,7 @@ router.post('/', validateBody(createTaskSchema), createHandler);
 - All routes prefixed `/api/v1/`
 - **Success envelope**: `{ "success": true, "data": <T> }`
 - **Error envelope**: `{ "success": false, "message": string, "code": string }`
-- HTTP status policy: 200 OK · 201 Created · 400 Bad Request · 401 Unauthorized · 403 Forbidden · 404 Not Found · 422 Unprocessable Entity · 500 Internal Server Error
+- HTTP status policy: 200 OK · 201 Created · 400 Bad Request · 401 Unauthorized · 403 Forbidden · 404 Not Found · 409 Conflict · 422 Unprocessable Entity · 500 Internal Server Error
 
 ---
 
@@ -194,13 +194,33 @@ docker compose down -v
 
 ## Auth Conventions
 
-- JWT verified by `authMiddleware` in `api/src/middleware/`
-- Token payload shape: `IUserPayload { userId: string; email: string; iat: number; exp: number }`
-- Attach decoded payload to `res.locals.user` inside the middleware
+- JWT verified by `authMiddleware` in `api/src/middleware/auth.ts`
+- Token payload shape: `IUserPayload { userId: string; email: string; iat: number; exp: number }` — defined in `api/src/types/auth.ts`
+- `res.locals.user` typed globally via module augmentation in `api/src/types/express.d.ts`
+- JWT sign/verify helpers in `api/src/lib/jwt.ts` — reads `JWT_SECRET` at call time; throws 500 if unset
+- Auth routes: `POST /api/v1/auth/register` (201) and `POST /api/v1/auth/login` (200) — both return `{ success: true, data: { accessToken } }`
+- Duplicate email on register → 409 with code `EMAIL_TAKEN`
+- Invalid credentials on login → 401 with code `INVALID_CREDENTIALS` (no email-existence leak)
+
+### AuditLog pattern
+
+Task create, update, and delete wrap the Prisma operation and the AuditLog write in a single interactive transaction so they succeed or fail atomically:
+
+```typescript
+const task = await db.$transaction(async (tx) => {
+  const t = await tx.task.create({ data: { ... } });
+  await tx.auditLog.create({
+    data: { userId: res.locals.user.userId, action: 'CREATE', entity: 'Task', entityId: t.id },
+  });
+  return t;
+});
+```
+
+`userId` comes from `res.locals.user.userId` — always populated on routes behind `authMiddleware`.
 
 ---
 
 ## Security Baseline
 
-- **Implemented**: Helmet headers, CORS, Redis-backed rate limiting, Zod input validation, JWT auth
-- **Pending**: XSS output escaping, refresh tokens, audit log, security event monitoring
+- **Implemented**: Helmet headers, CORS, Redis-backed rate limiting, Zod input validation, JWT auth, AuditLog on task mutations
+- **Pending**: XSS output escaping, refresh tokens, security event monitoring
