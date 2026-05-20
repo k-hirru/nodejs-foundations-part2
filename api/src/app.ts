@@ -9,6 +9,7 @@ import boardsRouter from './routes/boards.js';
 const app: Application = express();
 
 app.use(express.json());
+app.set('trust proxy', 1);
 
 app.get('/health', (_req: Request, res: Response): void => {
   res.json({ success: true, message: 'OK' });
