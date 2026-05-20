@@ -134,7 +134,7 @@ router.post('/', validateBody(createTaskSchema), createHandler);
 - All routes prefixed `/api/v1/`
 - **Success envelope**: `{ "success": true, "data": <T> }`
 - **Error envelope**: `{ "success": false, "message": string, "code": string }`
-- HTTP status policy: 200 OK · 201 Created · 400 Bad Request · 401 Unauthorized · 403 Forbidden · 404 Not Found · 409 Conflict · 422 Unprocessable Entity · 500 Internal Server Error
+- HTTP status policy: 200 OK · 201 Created · 400 Bad Request · 401 Unauthorized · 403 Forbidden · 404 Not Found · 409 Conflict · 422 Unprocessable Entity · 429 Too Many Requests · 500 Internal Server Error
 
 ---
 
@@ -224,3 +224,14 @@ const task = await db.$transaction(async (tx) => {
 
 - **Implemented**: Helmet headers, CORS, Redis-backed rate limiting, Zod input validation, JWT auth, AuditLog on task mutations
 - **Pending**: XSS output escaping, refresh tokens, security event monitoring
+
+## Rate Limiting
+
+- Middleware: `api/src/middleware/rateLimiter.ts` — export `authRateLimiter`
+- Store: `rate-limit-redis` `RedisStore` backed by the ioredis singleton in `api/src/lib/redis.ts`
+- Config: 15-minute window (`windowMs: 900_000`), 100 requests per IP (`max: 100`)
+- Key: `req.ip` — requires `app.set('trust proxy', 1)` in `app.ts` so nginx forwards the real client IP
+- Exceeded: `next(new AppError('Too many requests...', 429, 'RATE_LIMIT_EXCEEDED'))` → standard error envelope
+- Fail-open (`passOnStoreError: true`): when Redis is unavailable, requests pass through instead of returning 500
+- Redis client options: `maxRetriesPerRequest: 0` — commands fail fast on disconnect rather than retrying 20 times
+- Applied to: `POST /api/v1/auth/register` and `POST /api/v1/auth/login` (before `validateBody`)
