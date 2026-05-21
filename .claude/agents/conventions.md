@@ -22,7 +22,7 @@ api/src/
   routes/        — Express routers; attach controllers + middleware
   middleware/    — auth guard, Zod validation wrappers, rate-limit
   errors/        — AppError, isAppError, globalErrorHandler
-  lib/           — db client singleton, redis client, logger
+  lib/           — db client singleton, redis client, events publisher
   app.ts         — Express app; globalErrorHandler registered last
   index.ts       — entry point; binds to PORT
 
@@ -31,8 +31,8 @@ api/tests/
 
 worker/src/
   processors/    — BullMQ job processor functions
-  lib/           — redis client, logger
-  index.ts       — entry point; registers queues and processors
+  lib/           — db client singleton, logger
+  index.ts       — entry point; registers consumer groups and runs consume loop
 ```
 
 **New API route**: controller in `controllers/`, router in `routes/`, mounted in `app.ts`.  
@@ -263,9 +263,51 @@ await db.$transaction(async (tx) => {
 
 ---
 
+---
+
+## Redis Streams — Event Pipeline
+
+Task mutations (create, update, delete) publish to a Redis Stream for async audit logging.
+
+### Stream names
+| Stream | Purpose |
+|---|---|
+| `tasks:events` | Primary event stream — published by the API, consumed by the worker |
+| `tasks:events:dead` | Dead-letter stream — messages that failed 3 times in the worker |
+
+### API side — `api/src/lib/events.ts`
+```typescript
+export async function publishTaskEvent(event: ITaskEvent): Promise<void>
+```
+- Fire-and-forget wrapper around `redis.xadd('tasks:events', '*', ...)`.
+- Has its own `try/catch` — never throws, logs to `console.error` on failure.
+- Called with `void publishTaskEvent(...)` (no `await`) right before the response in each task handler.
+- Redis instance: `api/src/lib/redis.ts` (`maxRetriesPerRequest: 0` — fails fast if Redis is down, never blocks the response).
+
+### Worker side — `worker/src/index.ts`
+- Consumer group: `audit-group`, consumer name: `worker-1`
+- Reads in batches of 10 (`COUNT 10 BLOCK 2000ms`) using `XREADGROUP`
+- Per-message: writes `AuditLog` row via Prisma, then `XACK`s
+- Retry: in-memory `Map<msgId, attempts>`; after 3 failures moves to `tasks:events:dead` and `XACK`s original
+- PostgreSQL down: do NOT `XACK` — message stays in pending list; log with `taskId` and `action`
+- Redis error in consume loop: log and `continue` — ioredis reconnects automatically
+
+### Dual audit trail
+Controllers still write a lean `AuditLog` row atomically inside the Prisma transaction (existing behaviour, fields: `entity`, `entityId`). The worker writes a richer row with `taskId`, `payload` (full event JSON), and `processedAt`. Worker entries are distinguishable because `processedAt IS NOT NULL`.
+
+### Prisma schema notes
+`AuditLog` has three optional fields added for stream-written entries:
+- `taskId String?`
+- `payload Json?`
+- `processedAt DateTime?`
+
+Worker schema lives at `worker/prisma/schema.prisma` — a copy of `api/prisma/schema.prisma`. **Both must be kept in sync on every future migration.**
+
+---
+
 ## Security Baseline
 
-- **Implemented**: Helmet headers, CORS, Redis-backed rate limiting, Zod input validation, JWT auth with refresh token rotation, AuditLog on task mutations
+- **Implemented**: Helmet headers, CORS, Redis-backed rate limiting, Zod input validation, JWT auth with refresh token rotation, AuditLog on task mutations (dual: sync transaction + async Redis Stream)
 - **Pending**: XSS output escaping, security event monitoring
 
 ## Rate Limiting

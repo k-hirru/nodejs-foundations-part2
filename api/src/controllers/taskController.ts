@@ -5,6 +5,7 @@ import { AppError } from '../errors/AppError.js';
 import type { TTaskParams, TCreateTaskBody, TUpdateTaskBody } from '../routes/tasks.js';
 import { taskParamsSchema } from '../routes/tasks.js';
 import { assertBoardOwner } from './boardController.js';
+import { publishTaskEvent } from '../lib/events.js';
 
 function parseTaskId(raw: unknown): string {
   const result = taskParamsSchema.safeParse(raw);
@@ -55,6 +56,7 @@ export async function createTask(
       });
       return t;
     });
+    void publishTaskEvent({ taskId: task.id, action: 'CREATE', userId, payload: { title, description, priority, boardId } });
     res.status(201).json({ success: true, data: task });
   } catch (err: unknown) {
     next(err);
@@ -84,6 +86,7 @@ export async function updateTask(
       });
       return t;
     });
+    void publishTaskEvent({ taskId: task.id, action: 'UPDATE', userId, payload: { title, priority } });
     res.json({ success: true, data: task });
   } catch (err: unknown) {
     if (isP2025(err)) {
@@ -115,6 +118,7 @@ export async function deleteTask(
         data: { userId, action: 'DELETE', entity: 'Task', entityId: id },
       });
     });
+    void publishTaskEvent({ taskId: id, action: 'DELETE', userId, payload: { id } });
     res.status(204).send();
   } catch (err: unknown) {
     if (isP2025(err)) {
