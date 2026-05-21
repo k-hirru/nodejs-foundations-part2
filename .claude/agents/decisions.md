@@ -71,9 +71,9 @@ Options:
 
 Affects: JWT payload shape `IUserPayload`, authorization middleware, Prisma schema.
 
-**Decision**: —  
-**Decided by**: —  
-**Date**: —
+**Decision**: Ownership-based access is sufficient for now. `Board.ownerId` (FK to `User`) is the single authority for read/write/delete access. Tasks are scoped transitively through their parent board's `ownerId`. No role fields in `IUserPayload` or the schema. Revisit if multi-member boards are required.  
+**Decided by**: Session, 2026-05-21.  
+**Date**: 2026-05-21.
 
 ---
 
