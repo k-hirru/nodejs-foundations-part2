@@ -2,7 +2,7 @@
   "info": {
     "name": "FlowBoard API",
     "_postman_id": "fb000001-0000-0000-0000-000000000001",
-    "description": "Full endpoint coverage for FlowBoard.\n\nRun folders in order: Auth \u2192 Health \u2192 Boards \u2192 Tasks \u2192 Error Handling.\nAuth folder sets {{accessToken}} automatically \u2014 all protected routes pick it up.\nBoards and Tasks folders chain requests using collection variables (createdBoardId, createdTaskId) set by the POST responses.\n\nSeed data required: run `docker compose exec api npx prisma db seed` before executing.\n\nBase URL default: http://localhost (nginx \u2192 api:3000).",
+    "description": "Full endpoint coverage for FlowBoard.\n\nRun folders in order: Auth → Health → Boards → Tasks → Per-User Scoping → Error Handling → Rate Limit.\n\nAuth registers two users (User A and User B) and saves their tokens to {{accessToken}} and {{accessToken2}}.\nBoards/Tasks folders operate as User A and chain IDs into {{createdBoardId}} and {{createdTaskId}}.\nPer-User Scoping verifies User B is blocked from User A's resources (403 FORBIDDEN), then User A cleans up.\n\nBase URL default: http://localhost (nginx → api:3000).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -42,7 +42,17 @@
       "type": "string"
     },
     {
+      "key": "accessToken2",
+      "value": "",
+      "type": "string"
+    },
+    {
       "key": "testEmail",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "testEmail2",
       "value": "",
       "type": "string"
     },
@@ -55,38 +65,22 @@
   "item": [
     {
       "name": "Auth",
-      "description": "Register and login. Run Register first \u2014 it generates a unique test email and saves the token. Login re-authenticates with the same email and refreshes the token.",
+      "description": "Registers and logs in two independent users.\nUser A: {{testEmail}} / {{accessToken}} — owns all boards and tasks created in this collection.\nUser B: {{testEmail2}} / {{accessToken2}} — used in Per-User Scoping to verify cross-user access is blocked.\nRun Register A first so {{testEmail}} is set before Login A fires.",
       "item": [
         {
-          "name": "POST /api/v1/auth/register",
+          "name": "POST /auth/register — User A",
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "options": { "raw": { "language": "json" } }
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/auth/register",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "register"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "register"]
             }
           },
           "event": [
@@ -95,7 +89,7 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.collectionVariables.set('testEmail', 'test+' + Date.now() + '@flowboard.test');"
+                  "pm.collectionVariables.set('testEmail', 'usera+' + Date.now() + '@flowboard.test');"
                 ]
               }
             },
@@ -105,7 +99,7 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 201', () => pm.response.to.have.status(201));",
-                  "pm.test('Envelope: success true, accessToken returned', () => {",
+                  "pm.test('User A: accessToken saved', () => {",
                   "  const j = pm.response.json();",
                   "  pm.expect(j.success).to.be.true;",
                   "  pm.expect(j.data.accessToken).to.be.a('string').and.not.empty;",
@@ -117,35 +111,19 @@
           ]
         },
         {
-          "name": "POST /api/v1/auth/login",
+          "name": "POST /auth/login — User A",
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"password\": \"{{testPassword}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "options": { "raw": { "language": "json" } }
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/auth/login",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "login"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
             }
           },
           "event": [
@@ -155,11 +133,88 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Envelope: success true, accessToken returned', () => {",
+                  "pm.test('User A: accessToken refreshed', () => {",
                   "  const j = pm.response.json();",
                   "  pm.expect(j.success).to.be.true;",
                   "  pm.expect(j.data.accessToken).to.be.a('string').and.not.empty;",
                   "  pm.collectionVariables.set('accessToken', j.data.accessToken);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /auth/register — User B",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail2}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/register",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "register"]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('testEmail2', 'userb+' + Date.now() + '@flowboard.test');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 201', () => pm.response.to.have.status(201));",
+                  "pm.test('User B: accessToken2 saved', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.data.accessToken).to.be.a('string').and.not.empty;",
+                  "  pm.collectionVariables.set('accessToken2', j.data.accessToken);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /auth/login — User B",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{testEmail2}}\",\n  \"password\": \"{{testPassword}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('User B: accessToken2 refreshed', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.data.accessToken).to.be.a('string').and.not.empty;",
+                  "  pm.collectionVariables.set('accessToken2', j.data.accessToken);",
                   "});"
                 ]
               }
@@ -178,12 +233,8 @@
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/health",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "health"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
             }
           },
           "event": [
@@ -206,29 +257,18 @@
       ]
     },
     {
-      "name": "Boards",
+      "name": "Boards — User A",
+      "description": "Board CRUD as User A. All requests use {{accessToken}}. createdBoardId is set by POST and used throughout.",
       "item": [
         {
-          "name": "GET /api/v1/boards \u2014 list all",
+          "name": "GET /boards — list own boards",
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
-            ],
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }],
             "url": {
               "raw": "{{baseUrl}}/api/v1/boards",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "boards"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards"]
             }
           },
           "event": [
@@ -249,39 +289,22 @@
           ]
         },
         {
-          "name": "POST /api/v1/boards \u2014 create",
+          "name": "POST /boards — create",
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"name\": \"Postman Test Board\",\n  \"ownerId\": \"{{seedUserId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\n  \"name\": \"Postman Test Board\"\n}",
+              "options": { "raw": { "language": "json" } }
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/boards",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "boards"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards"]
             }
           },
           "event": [
@@ -294,9 +317,9 @@
                   "pm.test('Envelope: success true, data has id/name/ownerId', () => {",
                   "  const j = pm.response.json();",
                   "  pm.expect(j.success).to.be.true;",
-                  "  pm.expect(j.data.id).to.be.a('string');",
+                  "  pm.expect(j.data.id).to.be.a('string').and.not.empty;",
                   "  pm.expect(j.data.name).to.equal('Postman Test Board');",
-                  "  pm.expect(j.data.ownerId).to.equal(pm.collectionVariables.get('seedUserId'));",
+                  "  pm.expect(j.data.ownerId).to.be.a('string').and.not.empty;",
                   "  pm.collectionVariables.set('createdBoardId', j.data.id);",
                   "});"
                 ]
@@ -305,27 +328,14 @@
           ]
         },
         {
-          "name": "GET /api/v1/boards/:id \u2014 get by seed ID",
+          "name": "GET /boards/:id — get created board",
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
-            ],
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/boards/{{seedBoardId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "boards",
-                "{{seedBoardId}}"
-              ]
+              "raw": "{{baseUrl}}/api/v1/boards/{{createdBoardId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "{{createdBoardId}}"]
             }
           },
           "event": [
@@ -335,10 +345,10 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Envelope: success true, data.id matches requested ID', () => {",
+                  "pm.test('Envelope: success true, data.id matches created board', () => {",
                   "  const j = pm.response.json();",
                   "  pm.expect(j.success).to.be.true;",
-                  "  pm.expect(j.data.id).to.equal(pm.collectionVariables.get('seedBoardId'));",
+                  "  pm.expect(j.data.id).to.equal(pm.collectionVariables.get('createdBoardId'));",
                   "});"
                 ]
               }
@@ -346,27 +356,22 @@
           ]
         },
         {
-          "name": "DELETE /api/v1/boards/:id \u2014 delete created board",
+          "name": "PATCH /boards/:id — update created board",
           "request": {
-            "method": "DELETE",
+            "method": "PATCH",
             "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }
             ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated Board Name\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
             "url": {
               "raw": "{{baseUrl}}/api/v1/boards/{{createdBoardId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "boards",
-                "{{createdBoardId}}"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "{{createdBoardId}}"]
             }
           },
           "event": [
@@ -375,8 +380,13 @@
               "script": {
                 "type": "text/javascript",
                 "exec": [
-                  "pm.test('Status is 204', () => pm.response.to.have.status(204));",
-                  "pm.test('Body is empty', () => pm.expect(pm.response.text()).to.equal(''));"
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Envelope: success true, data.name reflects update', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.data.id).to.equal(pm.collectionVariables.get('createdBoardId'));",
+                  "  pm.expect(j.data.name).to.equal('Updated Board Name');",
+                  "});"
                 ]
               }
             }
@@ -385,42 +395,26 @@
       ]
     },
     {
-      "name": "Tasks",
+      "name": "Tasks — User A",
+      "description": "Task CRUD as User A on {{createdBoardId}}. DELETE task and board are deferred to the Per-User Scoping folder so resources remain alive for cross-user tests.",
       "item": [
         {
-          "name": "POST /api/v1/tasks \u2014 create",
+          "name": "POST /tasks — create",
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"title\": \"Postman Test Task\",\n  \"description\": \"Created by Postman collection\",\n  \"priority\": \"HIGH\",\n  \"boardId\": \"{{seedBoardId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{\n  \"title\": \"Postman Test Task\",\n  \"description\": \"Created by Postman collection\",\n  \"priority\": \"HIGH\",\n  \"boardId\": \"{{createdBoardId}}\"\n}",
+              "options": { "raw": { "language": "json" } }
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/tasks",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tasks"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks"]
             }
           },
           "event": [
@@ -445,27 +439,14 @@
           ]
         },
         {
-          "name": "GET /api/v1/tasks/:id \u2014 get by seed ID",
+          "name": "GET /tasks/:id — get created task",
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
-            ],
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }],
             "url": {
-              "raw": "{{baseUrl}}/api/v1/tasks/{{seedTaskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tasks",
-                "{{seedTaskId}}"
-              ]
+              "raw": "{{baseUrl}}/api/v1/tasks/{{createdTaskId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "{{createdTaskId}}"]
             }
           },
           "event": [
@@ -475,10 +456,10 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test('Status is 200', () => pm.response.to.have.status(200));",
-                  "pm.test('Envelope: success true, data.id matches requested ID', () => {",
+                  "pm.test('Envelope: success true, data.id matches created task', () => {",
                   "  const j = pm.response.json();",
                   "  pm.expect(j.success).to.be.true;",
-                  "  pm.expect(j.data.id).to.equal(pm.collectionVariables.get('seedTaskId'));",
+                  "  pm.expect(j.data.id).to.equal(pm.collectionVariables.get('createdTaskId'));",
                   "});"
                 ]
               }
@@ -486,40 +467,22 @@
           ]
         },
         {
-          "name": "PATCH /api/v1/tasks/:id \u2014 update created task",
+          "name": "PATCH /tasks/:id — update created task",
           "request": {
             "method": "PATCH",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }
             ],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"title\": \"Updated by Postman\",\n  \"priority\": \"LOW\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "options": { "raw": { "language": "json" } }
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/tasks/{{createdTaskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tasks",
-                "{{createdTaskId}}"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "{{createdTaskId}}"]
             }
           },
           "event": [
@@ -539,29 +502,294 @@
               }
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "Per-User Scoping",
+      "description": "Verifies that User B ({{accessToken2}}) cannot access or mutate User A's boards and tasks.\nAll cross-user requests must return 403 FORBIDDEN.\nUser A cleanup (DELETE task, DELETE board) runs at the end of this folder.",
+      "item": [
+        {
+          "name": "GET /boards — User B sees empty list",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken2}}", "type": "text" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 200', () => pm.response.to.have.status(200));",
+                  "pm.test('User B sees no boards — User A boards are not exposed', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.true;",
+                  "  pm.expect(j.data).to.be.an('array').that.is.empty;",
+                  "});"
+                ]
+              }
+            }
+          ]
         },
         {
-          "name": "DELETE /api/v1/tasks/:id \u2014 delete created task",
+          "name": "GET /boards/:id — User B blocked (403)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken2}}", "type": "text" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards/{{createdBoardId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "{{createdBoardId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error envelope: FORBIDDEN', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.code).to.equal('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /boards/:id — User B blocked (403)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken2}}", "type": "text" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Hijacked Board\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards/{{createdBoardId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "{{createdBoardId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error envelope: FORBIDDEN', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.code).to.equal('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /boards/:id — User B blocked (403)",
           "request": {
             "method": "DELETE",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken2}}", "type": "text" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards/{{createdBoardId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "{{createdBoardId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error envelope: FORBIDDEN', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.code).to.equal('FORBIDDEN');",
+                  "});"
+                ]
               }
+            }
+          ]
+        },
+        {
+          "name": "POST /tasks — User B blocked from User A's board (403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken2}}", "type": "text" }
             ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Hijacked Task\",\n  \"priority\": \"HIGH\",\n  \"boardId\": \"{{createdBoardId}}\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tasks",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error envelope: FORBIDDEN', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.code).to.equal('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /tasks/:id — User B blocked (403)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken2}}", "type": "text" }],
             "url": {
               "raw": "{{baseUrl}}/api/v1/tasks/{{createdTaskId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tasks",
-                "{{createdTaskId}}"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "{{createdTaskId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error envelope: FORBIDDEN', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.code).to.equal('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /tasks/:id — User B blocked (403)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken2}}", "type": "text" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Hijacked Task Update\",\n  \"priority\": \"LOW\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tasks/{{createdTaskId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "{{createdTaskId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error envelope: FORBIDDEN', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.code).to.equal('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /tasks/:id — User B blocked (403)",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken2}}", "type": "text" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tasks/{{createdTaskId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "{{createdTaskId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error envelope: FORBIDDEN', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.code).to.equal('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /tasks/:id — User A cleanup",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tasks/{{createdTaskId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "{{createdTaskId}}"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 204', () => pm.response.to.have.status(204));",
+                  "pm.test('Body is empty', () => pm.expect(pm.response.text()).to.equal(''));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /boards/:id — User A cleanup",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards/{{createdBoardId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "{{createdBoardId}}"]
             }
           },
           "event": [
@@ -580,24 +808,18 @@
       ]
     },
     {
-      "name": "Error Handling \u2014 globalErrorHandler",
+      "name": "Error Handling — globalErrorHandler",
       "description": "Verifies that all error paths return the standard envelope:\n{ success: false, message: string, code: string }\n\nThe 401 test intentionally omits the Authorization header. All other tests send a valid token so the route is reached and the real error is exercised.",
       "item": [
         {
-          "name": "401 \u2014 No token on GET /boards (UNAUTHORIZED)",
+          "name": "401 — No token on GET /boards (UNAUTHORIZED)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
               "raw": "{{baseUrl}}/api/v1/boards",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "boards"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards"]
             }
           },
           "event": [
@@ -619,27 +841,14 @@
           ]
         },
         {
-          "name": "404 \u2014 Board not found (BOARD_NOT_FOUND)",
+          "name": "404 — Board not found (BOARD_NOT_FOUND)",
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
-            ],
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }],
             "url": {
               "raw": "{{baseUrl}}/api/v1/boards/00000000-0000-0000-0000-000000000000",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "boards",
-                "00000000-0000-0000-0000-000000000000"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "00000000-0000-0000-0000-000000000000"]
             }
           },
           "event": [
@@ -664,27 +873,14 @@
           ]
         },
         {
-          "name": "404 \u2014 Task not found (TASK_NOT_FOUND)",
+          "name": "404 — Task not found (TASK_NOT_FOUND)",
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
-            ],
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }],
             "url": {
               "raw": "{{baseUrl}}/api/v1/tasks/00000000-0000-0000-0000-000000000000",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "tasks",
-                "00000000-0000-0000-0000-000000000000"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "tasks", "00000000-0000-0000-0000-000000000000"]
             }
           },
           "event": [
@@ -709,39 +905,22 @@
           ]
         },
         {
-          "name": "422 \u2014 Validation error on POST /boards (missing name)",
+          "name": "422 — Validation error on POST /boards (missing name)",
           "request": {
             "method": "POST",
             "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              },
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"ownerId\": \"{{seedUserId}}\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "raw": "{}",
+              "options": { "raw": { "language": "json" } }
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/boards",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "boards"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards"]
             }
           },
           "event": [
@@ -763,27 +942,14 @@
           ]
         },
         {
-          "name": "400 \u2014 Invalid UUID param on GET /boards/:id",
+          "name": "400 — Invalid UUID param on GET /boards/:id",
           "request": {
             "method": "GET",
-            "header": [
-              {
-                "key": "Authorization",
-                "value": "Bearer {{accessToken}}",
-                "type": "text"
-              }
-            ],
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}", "type": "text" }],
             "url": {
               "raw": "{{baseUrl}}/api/v1/boards/not-a-uuid",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "boards",
-                "not-a-uuid"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "boards", "not-a-uuid"]
             }
           },
           "event": [
@@ -811,35 +977,19 @@
       "description": "Run via Collection Runner: 101 iterations, 0 ms delay.\nFlush state first: docker compose exec redis redis-cli FLUSHALL\nIterations 0-99 expect 200/401. Iteration 100 expects 429 RATE_LIMIT_EXCEEDED.",
       "item": [
         {
-          "name": "POST /api/v1/auth/login \u2014 rate limit probe",
+          "name": "POST /api/v1/auth/login — rate limit probe",
           "request": {
             "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"test@example.com\",\n  \"password\": \"password123\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
+              "options": { "raw": { "language": "json" } }
             },
             "url": {
               "raw": "{{baseUrl}}/api/v1/auth/login",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "v1",
-                "auth",
-                "login"
-              ]
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "auth", "login"]
             }
           },
           "event": [
@@ -854,7 +1004,7 @@
                   "    pm.expect(pm.response.code).to.be.oneOf([200, 401]);",
                   "  });",
                   "} else {",
-                  "  pm.test('Rate limit enforced \u2014 429', () => {",
+                  "  pm.test('Rate limit enforced — 429', () => {",
                   "    pm.response.to.have.status(429);",
                   "  });",
                   "  pm.test('Envelope: success=false, code=RATE_LIMIT_EXCEEDED', () => {",

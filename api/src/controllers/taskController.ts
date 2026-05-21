@@ -4,6 +4,7 @@ import db from '../lib/db.js';
 import { AppError } from '../errors/AppError.js';
 import type { TTaskParams, TCreateTaskBody, TUpdateTaskBody } from '../routes/tasks.js';
 import { taskParamsSchema } from '../routes/tasks.js';
+import { assertBoardOwner } from './boardController.js';
 
 function parseTaskId(raw: unknown): string {
   const result = taskParamsSchema.safeParse(raw);
@@ -24,9 +25,13 @@ export async function getTask(
 ): Promise<void> {
   try {
     const id = parseTaskId(req.params);
-    const task = await db.task.findUnique({ where: { id } });
+    const { userId } = res.locals.user;
+    const task = await db.task.findUnique({ where: { id }, include: { board: true } });
     if (task === null) {
       throw new AppError('Task not found', 404, 'TASK_NOT_FOUND');
+    }
+    if (task.board.ownerId !== userId) {
+      throw new AppError('Forbidden', 403, 'FORBIDDEN');
     }
     res.json({ success: true, data: task });
   } catch (err: unknown) {
@@ -42,6 +47,7 @@ export async function createTask(
   try {
     const { title, description, priority, boardId } = req.body;
     const { userId } = res.locals.user;
+    await assertBoardOwner(boardId, userId);
     const task = await db.$transaction(async (tx) => {
       const t = await tx.task.create({ data: { title, description, priority, boardId } });
       await tx.auditLog.create({
@@ -64,6 +70,13 @@ export async function updateTask(
     const id = parseTaskId(req.params);
     const { title, priority } = req.body;
     const { userId } = res.locals.user;
+    const existing = await db.task.findUnique({ where: { id }, include: { board: true } });
+    if (existing === null) {
+      throw new AppError('Task not found', 404, 'TASK_NOT_FOUND');
+    }
+    if (existing.board.ownerId !== userId) {
+      throw new AppError('Forbidden', 403, 'FORBIDDEN');
+    }
     const task = await db.$transaction(async (tx) => {
       const t = await tx.task.update({ where: { id }, data: { title, priority } });
       await tx.auditLog.create({
@@ -89,6 +102,13 @@ export async function deleteTask(
   try {
     const id = parseTaskId(req.params);
     const { userId } = res.locals.user;
+    const existing = await db.task.findUnique({ where: { id }, include: { board: true } });
+    if (existing === null) {
+      throw new AppError('Task not found', 404, 'TASK_NOT_FOUND');
+    }
+    if (existing.board.ownerId !== userId) {
+      throw new AppError('Forbidden', 403, 'FORBIDDEN');
+    }
     await db.$transaction(async (tx) => {
       await tx.task.delete({ where: { id } });
       await tx.auditLog.create({

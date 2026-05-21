@@ -220,6 +220,42 @@ const task = await db.$transaction(async (tx) => {
 
 ---
 
+## Authorization Conventions
+
+### Ownership scoping
+- **Boards**: `ownerId` on the `Board` model is the authority. All board reads/writes/deletes must verify `board.ownerId === res.locals.user.userId`.
+- **Tasks**: Tasks have no direct `userId`. Ownership is checked transitively via the parent board (`task.board.ownerId`). Fetch tasks with `include: { board: true }` to get the board in one query.
+- **createBoard**: `ownerId` is always derived from `res.locals.user.userId` — never accepted from the request body.
+
+### `assertBoardOwner` helper — `api/src/controllers/boardController.ts`
+Single exported helper for fetching a board and verifying ownership in one step. Reused by both `boardController` and `taskController`.
+```typescript
+export async function assertBoardOwner(boardId: string, userId: string) {
+  const board = await db.board.findUnique({ where: { id: boardId } });
+  if (board === null) throw new AppError('Board not found', 404, 'BOARD_NOT_FOUND');
+  if (board.ownerId !== userId) throw new AppError('Forbidden', 403, 'FORBIDDEN');
+  return board; // returned so callers avoid a second round-trip
+}
+```
+Use `assertBoardOwner` when only the board ID is available (e.g., `createTask`, `deleteBoard`, `updateBoard`). Use an inline `include: { board: true }` check when the task is already being fetched (e.g., `getTask`, `updateTask`, `deleteTask`) to avoid a second DB round-trip.
+
+### 403 vs 404 on ownership violations
+- Resource does not exist → **404** `*_NOT_FOUND`
+- Resource exists but belongs to another user → **403** `FORBIDDEN`
+
+Never return 404 for an ownership violation — it leaks the existence of the resource to other users.
+
+### Cascade delete
+`deleteBoard` deletes all child tasks in a transaction before deleting the board to avoid FK constraint violations. No `onDelete: Cascade` in the Prisma schema.
+```typescript
+await db.$transaction(async (tx) => {
+  await tx.task.deleteMany({ where: { boardId: id } });
+  await tx.board.delete({ where: { id } });
+});
+```
+
+---
+
 ## Security Baseline
 
 - **Implemented**: Helmet headers, CORS, Redis-backed rate limiting, Zod input validation, JWT auth, AuditLog on task mutations
