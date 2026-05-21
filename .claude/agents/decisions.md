@@ -82,9 +82,9 @@ Affects: JWT payload shape `IUserPayload`, authorization middleware, Prisma sche
 
 Affects: auth controller, token storage, security posture.
 
-**Decision**: Access token only for now. `/auth/register` and `/auth/login` return `{ accessToken }`. Refresh token rotation deferred to a future session.  
-**Decided by**: Session, 2026-05-19.  
-**Date**: 2026-05-19.
+**Decision**: Refresh token rotation implemented. Access tokens (15m, signed with `JWT_SECRET`) and refresh tokens (7d, signed with `REFRESH_SECRET`) are issued together on register and login. Refresh tokens stored in Redis as `refresh:{userId}:{tokenId}` (value `"1"`, 7d TTL). `POST /api/v1/auth/refresh` rotates both tokens using `redis.getdel()` for atomic replay protection. `POST /api/v1/auth/logout` invalidates the refresh token in Redis and returns 204.  
+**Decided by**: Session, 2026-05-21.  
+**Date**: 2026-05-21.
 
 ---
 

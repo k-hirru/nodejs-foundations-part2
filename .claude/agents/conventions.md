@@ -6,7 +6,7 @@
 - **API framework**: Express 4.x
 - **ORM**: Prisma 5.x · PostgreSQL 16
 - **Queue**: BullMQ 5.x · Redis 7
-- **Auth**: `jsonwebtoken` — tokens expire per `JWT_EXPIRES_IN` (default `7d`)
+- **Auth**: `jsonwebtoken` — access tokens expire per `JWT_EXPIRES_IN` (default `15m`); refresh tokens expire in 7d
 - **Validation**: Zod 3.x for all request bodies
 - **Security middleware**: Helmet, `cors`, `express-rate-limit` + `rate-limit-redis`
 - **Logging**: Winston 3.x
@@ -134,7 +134,7 @@ router.post('/', validateBody(createTaskSchema), createHandler);
 - All routes prefixed `/api/v1/`
 - **Success envelope**: `{ "success": true, "data": <T> }`
 - **Error envelope**: `{ "success": false, "message": string, "code": string }`
-- HTTP status policy: 200 OK · 201 Created · 400 Bad Request · 401 Unauthorized · 403 Forbidden · 404 Not Found · 409 Conflict · 422 Unprocessable Entity · 429 Too Many Requests · 500 Internal Server Error
+- HTTP status policy: 200 OK · 201 Created · 204 No Content · 400 Bad Request · 401 Unauthorized · 403 Forbidden · 404 Not Found · 409 Conflict · 422 Unprocessable Entity · 429 Too Many Requests · 500 Internal Server Error
 
 ---
 
@@ -158,8 +158,9 @@ router.post('/', validateBody(createTaskSchema), createHandler);
 | `POSTGRES_PASSWORD` | docker-compose postgres | DB superuser password |
 | `DATABASE_URL` | api, worker | Prisma connection string |
 | `REDIS_URL` | api, worker | BullMQ / ioredis connection |
-| `JWT_SECRET` | api | Signs and verifies JWTs (min 32 chars) |
-| `JWT_EXPIRES_IN` | api | Token lifetime (default `7d`) |
+| `JWT_SECRET` | api | Signs and verifies access tokens (min 32 chars) |
+| `REFRESH_SECRET` | api | Signs and verifies refresh tokens — must differ from `JWT_SECRET` |
+| `JWT_EXPIRES_IN` | api | Access token lifetime (default `15m`) |
 | `NODE_ENV` | api, worker | `development` or `production` |
 | `PORT` | api | HTTP server port (default `3000`) |
 
@@ -195,12 +196,18 @@ docker compose down -v
 ## Auth Conventions
 
 - JWT verified by `authMiddleware` in `api/src/middleware/auth.ts`
-- Token payload shape: `IUserPayload { userId: string; email: string; iat: number; exp: number }` — defined in `api/src/types/auth.ts`
+- Access token payload shape: `IUserPayload { userId: string; email: string; iat: number; exp: number }` — `api/src/types/auth.ts`
+- Refresh token payload shape: `IRefreshPayload { userId: string; email: string; tokenId: string; iat: number; exp: number }` — `api/src/types/auth.ts`
 - `res.locals.user` typed globally via module augmentation in `api/src/types/express.d.ts`
-- JWT sign/verify helpers in `api/src/lib/jwt.ts` — reads `JWT_SECRET` at call time; throws 500 if unset
-- Auth routes: `POST /api/v1/auth/register` (201) and `POST /api/v1/auth/login` (200) — both return `{ success: true, data: { accessToken } }`
+- JWT sign/verify helpers in `api/src/lib/jwt.ts` — `signToken`/`verifyToken` use `JWT_SECRET`; `signRefreshToken`/`verifyRefreshToken` use `REFRESH_SECRET`
+- Auth routes:
+  - `POST /api/v1/auth/register` (201) and `POST /api/v1/auth/login` (200) — both return `{ success: true, data: { accessToken, refreshToken } }`
+  - `POST /api/v1/auth/refresh` (200) — accepts `{ refreshToken }`, returns `{ success: true, data: { accessToken, refreshToken } }` with rotated tokens
+  - `POST /api/v1/auth/logout` (204) — accepts `{ refreshToken }`, invalidates it in Redis, returns no body
+- Refresh tokens stored in Redis as `refresh:{userId}:{tokenId}`, value `"1"`, 7d TTL. Rotation uses `redis.getdel()` for atomic replay protection (prevents TOCTOU race).
 - Duplicate email on register → 409 with code `EMAIL_TAKEN`
 - Invalid credentials on login → 401 with code `INVALID_CREDENTIALS` (no email-existence leak)
+- Invalid/expired/already-used refresh token → 401 with code `INVALID_REFRESH_TOKEN`
 
 ### AuditLog pattern
 
@@ -258,8 +265,8 @@ await db.$transaction(async (tx) => {
 
 ## Security Baseline
 
-- **Implemented**: Helmet headers, CORS, Redis-backed rate limiting, Zod input validation, JWT auth, AuditLog on task mutations
-- **Pending**: XSS output escaping, refresh tokens, security event monitoring
+- **Implemented**: Helmet headers, CORS, Redis-backed rate limiting, Zod input validation, JWT auth with refresh token rotation, AuditLog on task mutations
+- **Pending**: XSS output escaping, security event monitoring
 
 ## Rate Limiting
 
@@ -270,4 +277,4 @@ await db.$transaction(async (tx) => {
 - Exceeded: `next(new AppError('Too many requests...', 429, 'RATE_LIMIT_EXCEEDED'))` → standard error envelope
 - Fail-open (`passOnStoreError: true`): when Redis is unavailable, requests pass through instead of returning 500
 - Redis client options: `maxRetriesPerRequest: 0` — commands fail fast on disconnect rather than retrying 20 times
-- Applied to: `POST /api/v1/auth/register` and `POST /api/v1/auth/login` (before `validateBody`)
+- Applied to: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, and `POST /api/v1/auth/logout` (before `validateBody`)
