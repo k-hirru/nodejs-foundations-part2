@@ -38,13 +38,16 @@ model Task {
 }
 
 model AuditLog {
-  id        String   @id @default(uuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id])
-  action    String
-  entity    String
-  entityId  String
-  createdAt DateTime @default(now())
+  id          String    @id @default(uuid())
+  userId      String
+  user        User      @relation(fields: [userId], references: [id])
+  action      String
+  entity      String
+  entityId    String
+  taskId      String?
+  payload     Json?
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
 }
 
 enum TaskStatus {

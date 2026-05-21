@@ -102,6 +102,15 @@ Options: `prisma/seed.ts` via `prisma db seed`, dedicated `npm run seed` script,
 ### Prisma client singleton location
 **Question**: Confirm `api/src/lib/db.ts` as the single export point for the Prisma client.
 
-**Decision**: `api/src/lib/db.ts` — single shared `PrismaClient` instance, exported as default. Import as `import db from '../lib/db.js'`.  
+**Decision**: `api/src/lib/db.ts` — single shared `PrismaClient` instance, exported as default. Import as `import db from '../lib/db.js'`. Worker has its own singleton at `worker/src/lib/db.ts` (separate process, separate connection pool).  
 **Decided by**: Tasks route implementation session.  
 **Date**: 2026-05-15.
+
+---
+
+### Audit log strategy — sync transaction vs async Redis Stream
+**Question**: Should audit logging be synchronous (in-transaction with the task mutation) or async (via Redis Stream consumer)?
+
+**Decision**: Dual audit trail. Controllers retain the lean `AuditLog` write inside the Prisma transaction (atomicity guarantee — if the DB write fails, no audit entry is created). Separately, after each successful DB write, `publishTaskEvent` is called fire-and-forget (no `await`) to publish to `tasks:events`. The worker consumer group writes a richer `AuditLog` row with `taskId`, `payload` (full JSON), and `processedAt`. Worker entries are distinguishable from controller entries by `processedAt IS NOT NULL`. This avoids replacing a guaranteed-atomic audit with an eventually-consistent one.  
+**Decided by**: Session, 2026-05-21.  
+**Date**: 2026-05-21.
