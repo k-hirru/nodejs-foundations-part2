@@ -56,6 +56,16 @@ describe('GET /api/v1/boards', () => {
     expect(res.body.success).toBe(false);
     expect(res.body.code).toBe('UNAUTHORIZED');
   });
+
+  it('returns 401 UNAUTHORIZED when Bearer token is invalid', async () => {
+    const res = await api
+      .get('/api/v1/boards')
+      .set('Authorization', 'Bearer this.is.not.a.valid.jwt');
+
+    expect(res.status).toBe(401);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('UNAUTHORIZED');
+  });
 });
 
 // ─── POST /api/v1/boards ─────────────────────────────────────────────────────
@@ -207,6 +217,27 @@ describe('PATCH /api/v1/boards/:id', () => {
     expect(res.body.success).toBe(false);
     expect(res.body.code).toBe('BOARD_NOT_FOUND');
   });
+
+  it('returns 400 INVALID_ID for a non-UUID path param', async () => {
+    const res = await api
+      .patch('/api/v1/boards/not-a-uuid')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ name: 'Bad Param' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('INVALID_ID');
+  });
+
+  it('returns 401 UNAUTHORIZED without token', async () => {
+    const res = await api
+      .patch(`/api/v1/boards/${boardId}`)
+      .send({ name: 'No Auth' });
+
+    expect(res.status).toBe(401);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('UNAUTHORIZED');
+  });
 });
 
 // ─── DELETE /api/v1/boards/:id ───────────────────────────────────────────────
@@ -249,6 +280,16 @@ describe('DELETE /api/v1/boards/:id', () => {
     expect(res.status).toBe(403);
     expect(res.body.success).toBe(false);
     expect(res.body.code).toBe('FORBIDDEN');
+  });
+
+  it('returns 400 INVALID_ID for a non-UUID path param', async () => {
+    const res = await api
+      .delete('/api/v1/boards/not-a-uuid')
+      .set('Authorization', `Bearer ${tokenA}`);
+
+    expect(res.status).toBe(400);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('INVALID_ID');
   });
 
   it('returns 401 UNAUTHORIZED without token', async () => {
