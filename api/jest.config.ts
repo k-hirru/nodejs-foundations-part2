@@ -21,7 +21,7 @@ const config: Config = {
   globalSetup: '<rootDir>/tests/integration/helpers/globalSetup.ts',
   globalTeardown: '<rootDir>/tests/integration/helpers/globalTeardown.ts',
   collectCoverage: false,
-  coverageDirectory: 'coverage',
+  coverageDirectory: '/tmp/coverage',
   collectCoverageFrom: [
     'src/controllers/**/*.ts',
     'src/middleware/**/*.ts',

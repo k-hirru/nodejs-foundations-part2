@@ -103,6 +103,17 @@ describe('POST /api/v1/tasks', () => {
     expect(res.body.code).toBe('FORBIDDEN');
   });
 
+  it('returns 404 BOARD_NOT_FOUND when boardId does not exist', async () => {
+    const res = await api
+      .post('/api/v1/tasks')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ title: 'Ghost Task', priority: 'LOW', boardId: '00000000-0000-0000-0000-000000000000' });
+
+    expect(res.status).toBe(404);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('BOARD_NOT_FOUND');
+  });
+
   it('returns 401 UNAUTHORIZED without token', async () => {
     const res = await api
       .post('/api/v1/tasks')
@@ -217,6 +228,28 @@ describe('PATCH /api/v1/tasks/:id', () => {
     expect(res.body.code).toBe('FORBIDDEN');
   });
 
+  it('returns 422 VALIDATION_ERROR when title is an empty string', async () => {
+    const res = await api
+      .patch(`/api/v1/tasks/${taskId}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ title: '' });
+
+    expect(res.status).toBe(422);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('returns 400 INVALID_ID for a non-UUID path param', async () => {
+    const res = await api
+      .patch('/api/v1/tasks/not-a-uuid')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ title: 'Bad Param' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('INVALID_ID');
+  });
+
   it('returns 401 UNAUTHORIZED without token', async () => {
     const res = await api
       .patch(`/api/v1/tasks/${taskId}`)
@@ -268,6 +301,16 @@ describe('DELETE /api/v1/tasks/:id', () => {
     expect(res.status).toBe(403);
     expect(res.body.success).toBe(false);
     expect(res.body.code).toBe('FORBIDDEN');
+  });
+
+  it('returns 400 INVALID_ID for a non-UUID path param', async () => {
+    const res = await api
+      .delete('/api/v1/tasks/not-a-uuid')
+      .set('Authorization', `Bearer ${tokenA}`);
+
+    expect(res.status).toBe(400);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('INVALID_ID');
   });
 
   it('returns 401 UNAUTHORIZED without token', async () => {
