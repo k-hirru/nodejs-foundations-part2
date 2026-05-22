@@ -1,5 +1,7 @@
 node_modules/
 .env
+.env.test
 *.log
 dist/
+coverage/
 .DS_Store
