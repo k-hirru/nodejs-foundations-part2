@@ -51,18 +51,18 @@ Options:
 - Jest — more ecosystem coverage, heavier setup
 - Vitest — faster, native TypeScript, same API as Jest
 
-**Decision**: —  
-**Decided by**: —  
-**Date**: —
+**Decision**: Jest + Supertest + ts-jest. Test files live in `api/tests/integration/` (one file per router plus `worker` and `z_rateLimiter`). ts-jest is configured with a dedicated `tsconfig.test.json` that overrides `module: "CommonJS"` and `rootDir: "."` so it can compile files outside `src/` without conflicting with the build tsconfig.  
+**Decided by**: Session, 2026-05-21.  
+**Date**: 2026-05-21.
 
 ---
 
 ### Coverage target
 **Question**: Minimum acceptable test coverage percentage?
 
-**Decision**: —  
-**Decided by**: —  
-**Date**: —
+**Decision**: 80% lines, functions, branches, and statements. Enforced via Jest `coverageThreshold` in `api/jest.config.ts`. Coverage is collected from `src/controllers/**`, `src/middleware/**`, and `src/routes/**`.  
+**Decided by**: Session, 2026-05-21.  
+**Date**: 2026-05-21.
 
 ---
 

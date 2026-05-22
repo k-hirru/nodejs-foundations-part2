@@ -27,7 +27,7 @@ api/src/
   index.ts       — entry point; binds to PORT
 
 api/tests/
-  integration/   — Postman collections (.postman_collection.json) and future Jest integration tests
+  integration/   — Jest integration tests (*.test.ts) + legacy Postman collection
 
 worker/src/
   processors/    — BullMQ job processor functions
@@ -141,8 +141,10 @@ router.post('/', validateBody(createTaskSchema), createHandler);
 ## Prisma Conventions
 
 - Schema: `api/prisma/schema.prisma`
-- Add model → `npx prisma migrate dev --name <migration-name>` (dev) or `npx prisma migrate deploy` (prod)
-- After schema change: `npm run db:generate` to regenerate the client
+- **This project uses `prisma db push`, NOT `prisma migrate`.** There are no migration files in `api/prisma/`. Do not run `prisma migrate dev` or `prisma migrate deploy` — they will fail with "no migration history" or create unexpected state.
+- Schema changes: edit `schema.prisma` → `npx prisma db push` (inside container: `docker compose exec api npx prisma db push`)
+- After schema change: `npm run db:generate` to regenerate the Prisma client. The Dockerfile runs `npx prisma generate` during build; rebuild the container to pick it up.
+- Reset a database: `npx prisma db push --force-reset` — drops all tables and re-applies the schema. Used by the test suite's `globalSetup`.
 - Prisma client singleton: `api/src/lib/db.ts` (one shared instance, not `new PrismaClient()` per request)
 - Seed script: `api/prisma/seed.ts` — run via `npx prisma db seed` (inside container: `docker compose exec api npx prisma db seed`). Uses `upsert` with fixed UUIDs for idempotency.
 - `api/tsconfig.seed.json` extends the main tsconfig with `rootDir: "."` so ts-node can compile files outside `src/`. Any future script in `prisma/` should be compiled with `--project tsconfig.seed.json`. Both `tsconfig.json` and `tsconfig.seed.json` must be listed in the Dockerfile `COPY` lines for both builder and runner stages.
@@ -183,6 +185,9 @@ docker compose logs -f worker
 
 # Postgres shell
 docker compose exec postgres psql -U $POSTGRES_USER -d $POSTGRES_DB
+
+# Inspect env vars actually in use inside a container (e.g., before writing .env.test)
+docker compose exec api sh -c 'echo $DATABASE_URL'
 
 # Teardown (keep volumes)
 docker compose down
@@ -302,6 +307,73 @@ Controllers still write a lean `AuditLog` row atomically inside the Prisma trans
 - `processedAt DateTime?`
 
 Worker schema lives at `worker/prisma/schema.prisma` — a copy of `api/prisma/schema.prisma`. **Both must be kept in sync on every future migration.**
+
+---
+
+## Testing Conventions
+
+### Stack
+Jest 30 + Supertest + ts-jest 29 (supports Jest 29 and 30). Test files: `api/tests/integration/*.test.ts`.
+
+### Running tests
+```bash
+# Full suite (from host)
+docker compose exec api npx jest
+
+# With coverage
+docker compose exec api npx jest --coverage
+
+# After editing any test file or jest.config.ts, rebuild first:
+docker compose up -d --build api
+```
+
+**Do not use `docker cp` to patch individual files in a running container.** Rebuild is the source of truth.
+
+### Test database
+- Separate database `flowboard_test` on the same postgres container.
+- **Before writing `api/.env.test`**, check the real credentials in the running container:
+  ```bash
+  docker compose exec api sh -c 'echo $DATABASE_URL'
+  ```
+  Copy the user and password verbatim; only change the database name to `flowboard_test`.
+- `.env.test` is gitignored. It is NOT the same as `.env.example`.
+
+### How `DATABASE_URL` propagates to tests
+Jest spawns `globalSetup`, `setupFiles`, and test workers in **separate processes**. Environment variables set in one do not propagate to the others.
+
+The correct pattern — and the only one that works for all three — is to call `dotenv.config` at the **top level of `jest.config.ts`**, before the config object is exported. Jest loads the config in its main process; all child processes inherit the resulting `process.env`.
+
+```typescript
+// jest.config.ts — top of file, before the Config object
+import * as dotenv from 'dotenv';
+dotenv.config({ path: '.env.test', override: true });
+```
+
+Do NOT put `dotenv.config` only in `globalSetup` or only in `setupFiles` — it will work in one process and silently fail in the others.
+
+### Database reset between test files
+`globalSetup` runs `prisma db push --force-reset --skip-generate` once before the suite. This project uses `db push`, **not** `prisma migrate` — there are no migration files. Individual test files call `cleanDatabase()` (deleteMany in FK order) in their `beforeAll`.
+
+### Jest config rationale
+| Option | Value | Why |
+|---|---|---|
+| `maxWorkers` | `1` | Serial execution prevents auth rate-limiter (Redis-backed, per-IP) from bleeding across test files |
+| `forceExit` | `true` | The ioredis singleton (`src/lib/redis.ts`) holds an open connection that cannot be closed from test context; `forceExit` exits the worker process immediately after the run |
+| `moduleNameMapper` | `'^(\\.{1,2}/.*)\\.js$': '$1'` | Source files use `.js` extensions (Node16 module resolution); the test tsconfig uses CommonJS — this strips `.js` from relative imports only (bare specifiers like `ipaddr.js` are unaffected) |
+| `transform` | `ts-jest` with `tsconfig.test.json` | Separate test tsconfig overrides `module: "CommonJS"` and `rootDir: "."` to compile test files alongside `src/` without conflicting with the build tsconfig |
+
+### Per-file test structure
+```typescript
+beforeAll(async () => {
+  await cleanDatabase();                    // wipe test DB tables (FK-safe order)
+  const tokens = await registerAndLogin('user@example.com');
+  accessToken = tokens.accessToken;
+});
+afterAll(async () => { await db.$disconnect(); });
+```
+
+### Worker async AuditLog tests
+`worker.test.ts` contains two `it` blocks under "worker writes rich row asynchronously" that soft-skip (console.warn + return) when run against the standard stack. The worker service uses the main `DATABASE_URL` (`flowboard`), while tests write to `flowboard_test`. The worker's richer AuditLog rows will never appear in the test database. These tests require the worker to be reconfigured with `DATABASE_URL` pointing to `flowboard_test` to produce a passing assertion.
 
 ---
 
