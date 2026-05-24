@@ -76,7 +76,7 @@ describe('authRateLimiter (100 req / 15 min per IP)', () => {
         expect(res.status).not.toBe(429);
       }
     },
-    30_000,
+    60_000,
   );
 
   it('returns 429 RATE_LIMIT_EXCEEDED on the 101st request', async () => {

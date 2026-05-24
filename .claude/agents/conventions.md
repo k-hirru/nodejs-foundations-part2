@@ -9,7 +9,7 @@
 - **Auth**: `jsonwebtoken` — access tokens expire per `JWT_EXPIRES_IN` (default `15m`); refresh tokens expire in 7d
 - **Validation**: Zod 3.x for all request bodies
 - **Security middleware**: Helmet, `cors`, `express-rate-limit` + `rate-limit-redis`
-- **Logging**: Winston 3.x
+- **Logging**: Pino 9.x + pino-http 11.x (api); pino-pretty devDep for local dev
 - **Container**: Docker + docker-compose; Nginx on port 80 → api:3000
 
 ---
@@ -168,6 +168,7 @@ router.post('/', validateBody(createTaskSchema), createHandler);
 | `NODE_ENV` | api, worker | `development` or `production` |
 | `PORT` | api | HTTP server port (default `3000`) |
 | `CORS_ORIGIN` | api | Allowed CORS origin — use `*` for dev, exact domain in production |
+| `LOG_LEVEL` | api, worker | Pino log level: `debug` \| `info` \| `warn` \| `error` (default `info`) |
 
 Template: `.env.example` at repo root.
 
@@ -383,7 +384,7 @@ afterAll(async () => { await db.$disconnect(); });
 
 ## Security Baseline
 
-- **Implemented**: Helmet headers, CORS, Redis-backed rate limiting (per-IP for auth, per-userId for API routes), login-specific rate limit, account lockout, JWT HS256 algorithm pinned on verify, bcrypt max 72-char password length, Zod input validation, JWT auth with refresh token rotation, structured Winston logging for auth events, AuditLog on task mutations (dual: sync transaction + async Redis Stream), Redis stream MAXLEN trimming
+- **Implemented**: Helmet headers, CORS, Redis-backed rate limiting (per-IP for auth, per-userId for API routes), login-specific rate limit, account lockout, JWT HS256 algorithm pinned on verify, bcrypt max 72-char password length, Zod input validation, JWT auth with refresh token rotation, structured Pino logging with redaction (auth events + pino-http request logging), AuditLog on task mutations (dual: sync transaction + async Redis Stream), Redis stream MAXLEN trimming, `/ready` liveness check (Postgres + Redis)
 - **Pending**: XSS output escaping, security event monitoring
 - **Deferred to production**: TLS/HTTPS (deployment layer), Redis authentication (internal network isolation sufficient for dev), fail-closed rate limiting (passOnStoreError remains true for dev)
 
@@ -412,3 +413,78 @@ Three limiters, all in `api/src/middleware/rateLimiter.ts`:
 - Threshold: 5 consecutive failures → subsequent logins return 429 `ACCOUNT_LOCKED` without hitting the DB
 - Reset: successful login deletes the key with `redis.del(lockKey)`
 - Race note: the del-then-incr sequence on a concurrent failure has an acceptable race — worst case is one extra lockout cycle (documented in `authController.ts`)
+
+---
+
+## Logging
+
+**Library**: Pino (`pino@^9`) in both `api/` and `worker/`. `pino-http@^10` in `api/` only. `pino-pretty` is a devDependency in both — never the production transport. No other logger may be introduced.
+
+**Configuration** — `api/src/lib/logger.ts` and `worker/src/lib/logger.ts` are identical:
+- Level: `process.env['LOG_LEVEL'] ?? 'info'`. `debug` is appropriate for local dev; `info` in production.
+- Transport: `pino-pretty` (colorized) when `NODE_ENV !== 'production'`; plain JSON otherwise.
+- Redaction: applied at log time via Pino's `redact.censor: '[REDACTED]'`. Wildcard paths match **one level deep only** — if deeply nested objects are logged, add explicit dot-separated paths.
+
+**Redaction paths**:
+```
+req.headers.authorization
+req.headers.cookie
+*.password
+*.token
+*.refreshToken
+*.accessToken
+*.email
+```
+
+**Call shape** — always pass a single object with a `msg` key:
+```typescript
+logger.info({ msg: 'AuditLog written', taskId, action, msgId });
+logger.error({ msg: 'xadd failed', error: err.message });
+```
+Never log raw strings as the first argument — Pino treats the first string as the message but the object form is required here for structured output.
+
+**What never appears in logs** (rules.md hard rule): emails, passwords, tokens, names, or any personal data. The redact list is a backstop — do not rely on it; keep PII out of log calls entirely.
+
+**Request logging** — `api/src/middleware/httpLogger.ts` wraps `pino-http`. Mounted in `app.ts` after `express.json`, before route handlers. Logs one line per response: `method`, `url`, `statusCode`, `responseTime` (ms), `requestId`. Skips `/health` and `/ready`.
+
+---
+
+## Health and Readiness
+
+Two endpoints, both before the auth/rate-limit middleware chain in `app.ts`. Neither is behind `authMiddleware` or `apiRateLimiter`.
+
+| Endpoint | Checks | 200 body | 503 body |
+|---|---|---|---|
+| `GET /health` | None — static response | `{ success: true, message: 'OK' }` | — |
+| `GET /ready` | Postgres (`SELECT 1`) + Redis (`PING`) | `{ success: true, message: 'OK' }` | `{ success: false, message: 'Service unavailable', code: 'NOT_READY' }` |
+
+- `/health` is used by the Docker healthcheck on the `api` service (fast, no I/O).
+- `/ready` is intended for load balancer readiness gates; it fails (503) if either Postgres or Redis is unreachable.
+- Both are excluded from `pino-http` request logging to avoid log noise.
+
+---
+
+## Request ID
+
+- **Header name**: `X-Request-Id`
+- **Generation**: nginx generates `$request_id` (built-in since nginx 1.11.0) and sets it on the upstream request (`proxy_set_header X-Request-Id $request_id`).
+- **Fallback**: `api/src/middleware/httpLogger.ts` reads `req.headers['x-request-id']`; if absent (direct container access, nginx bypassed in dev), falls back to `crypto.randomUUID()`.
+- **In logs**: appears as `requestId` on every `pino-http` request log line.
+- nginx access logs and Pino API logs share the same ID in normal stack operation.
+
+---
+
+## Worker DLQ — Supplement to Redis Streams
+
+Supplements the "Redis Streams — Event Pipeline" section above.
+
+**Dead-letter stream**: `tasks:events:dead`  
+**Fields written** on DLQ entry: all original message fields (`taskId`, `action`, `userId`, `payload`) plus:
+- `originalMsgId` — the Redis stream message ID from `tasks:events`
+- `error` — the error message string from the last failed attempt
+
+**Retry threshold**: 3 attempts. Tracked in `Map<msgId, number>` (`attemptCounts`) in `worker/src/index.ts`. In-memory — resets on worker restart. After a restart, XAUTOCLAIM reclaims the pending message and the counter starts from 0, giving at most 3 additional retries per restart cycle.
+
+**Reclaim policy**: `XAUTOCLAIM` with `PENDING_IDLE_MS = 10_000` (10s). Runs at the top of every consume loop iteration before `XREADGROUP`. Batch size: 10. Messages idle in the pending list for more than 10s are re-delivered to the same consumer.
+
+**DLQ stream cap**: `MAXLEN ~ 1000` (approximate trimming on every `XADD` to the dead-letter stream).

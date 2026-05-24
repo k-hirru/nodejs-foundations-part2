@@ -5,6 +5,9 @@ import cors from 'cors';
 import { globalErrorHandler } from './errors/AppError.js';
 import { authMiddleware } from './middleware/auth.js';
 import { apiRateLimiter } from './middleware/rateLimiter.js';
+import { httpLogger } from './middleware/httpLogger.js';
+import db from './lib/db.js';
+import { redis } from './lib/redis.js';
 import authRouter from './routes/auth.js';
 import tasksRouter from './routes/tasks.js';
 import boardsRouter from './routes/boards.js';
@@ -15,9 +18,20 @@ app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: process.env['CORS_ORIGIN'] ?? '*' }));
 app.use(express.json({ limit: '10kb' }));
+app.use(httpLogger);
 
 app.get('/health', (_req: Request, res: Response): void => {
   res.json({ success: true, message: 'OK' });
+});
+
+app.get('/ready', async (_req: Request, res: Response): Promise<void> => {
+  try {
+    await db.$queryRaw`SELECT 1`;
+    await redis.ping();
+    res.json({ success: true, message: 'OK' });
+  } catch {
+    res.status(503).json({ success: false, message: 'Service unavailable', code: 'NOT_READY' });
+  }
 });
 
 app.use('/api/v1/auth',   authRouter);
