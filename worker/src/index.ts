@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { writeFileSync } from 'fs';
 import Redis from 'ioredis';
 import { Prisma } from '@prisma/client';
 import db from './lib/db.js';
@@ -140,7 +141,12 @@ async function consume(): Promise<void> {
     try {
       await reclaimPending();
     } catch (err: unknown) {
-      logger.error({ msg: 'reclaimPending error', error: err instanceof Error ? err.message : String(err) });
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logger.error({ msg: 'reclaimPending error', error: errMsg });
+      // Consumer group was deleted (e.g. Redis restart, volume wipe) — recreate before next iteration.
+      if (errMsg.includes('NOGROUP')) {
+        try { await ensureConsumerGroup(); } catch { /* logged inside ensureConsumerGroup */ }
+      }
     }
 
     let result: XReadGroupResult | null = null;
@@ -152,7 +158,12 @@ async function consume(): Promise<void> {
         'STREAMS', STREAM, '>',
       )) as unknown as XReadGroupResult | null;
     } catch (err: unknown) {
-      logger.error({ msg: 'xreadgroup error', error: err instanceof Error ? err.message : String(err) });
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logger.error({ msg: 'xreadgroup error', error: errMsg });
+      // Consumer group was deleted — recreate and let the next iteration retry.
+      if (errMsg.includes('NOGROUP')) {
+        try { await ensureConsumerGroup(); } catch { /* logged inside ensureConsumerGroup */ }
+      }
       continue;
     }
 
@@ -166,8 +177,14 @@ async function consume(): Promise<void> {
   }
 }
 
+function writeHeartbeat(): void {
+  try { writeFileSync('/tmp/heartbeat', Date.now().toString()); } catch { /* non-fatal */ }
+}
+
 async function start(): Promise<void> {
   await ensureConsumerGroup();
+  writeHeartbeat();
+  setInterval(writeHeartbeat, 30_000);
   void consume();
 }
 

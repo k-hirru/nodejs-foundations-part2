@@ -150,3 +150,41 @@ Options: `prisma/seed.ts` via `prisma db seed`, dedicated `npm run seed` script,
 **Decision**: Dual audit trail. Controllers retain the lean `AuditLog` write inside the Prisma transaction (atomicity guarantee — if the DB write fails, no audit entry is created). Separately, after each successful DB write, `publishTaskEvent` is called fire-and-forget (no `await`) to publish to `tasks:events`. The worker consumer group writes a richer `AuditLog` row with `taskId`, `payload` (full JSON), and `processedAt`. Worker entries are distinguishable from controller entries by `processedAt IS NOT NULL`. This avoids replacing a guaranteed-atomic audit with an eventually-consistent one.  
 **Decided by**: Session, 2026-05-21.  
 **Date**: 2026-05-21.
+
+---
+
+## Decisions made — 2026-05-24
+
+### Structured logger — Pino (replaces Winston)
+
+**Decision**: Pino (`pino@^9`, `pino-http@^10`) is the structured logger for both `api/` and `worker/`. Winston was installed during the Day 8 session (worker consumer loop) without a decision record; it is not specified in the Days 13-14 assignment and has been removed. Pino is lower-overhead, ships its own TypeScript types, and integrates with `pino-http` for request logging. `pino-pretty` is a devDependency in both packages — activated only when `NODE_ENV !== 'production'`.  
+**Decided by**: Days 13-14 session, 2026-05-24.
+
+---
+
+### /ready endpoint dependency policy
+
+**Decision**: `GET /ready` returns 200 only when both Postgres and Redis are reachable (Postgres: `SELECT 1`; Redis: `PING`). Without Redis, refresh token rotation fails (tokens stored as `refresh:{userId}:{tokenId}` in Redis), account lockout counters don't write, and rate limiting silently disables. Access tokens are 15 minutes; after expiry no session can be renewed without Redis. Both dependencies are required.  
+**Decided by**: Days 13-14 session, 2026-05-24.
+
+---
+
+### Request ID generation source
+
+**Decision**: nginx generates `$request_id` (built-in since nginx 1.11.0) and forwards it to the API as the `X-Request-Id` header. The Express `httpLogger` middleware (`pino-http`) reads `req.headers['x-request-id']` and falls back to `crypto.randomUUID()` if the header is absent (direct container access in dev or nginx bypassed). nginx access logs and Pino API logs share the same ID in normal stack operation.  
+**Decided by**: Days 13-14 session, 2026-05-24.
+
+---
+
+### Worker retry count persistence
+
+**Decision**: Retry counts stay in the in-memory `Map<string, number>` (`attemptCounts` in `worker/src/index.ts`). A worker restart resets the counter; the message is reclaimed by `XAUTOCLAIM` (10s idle threshold) and gets at most 3 more attempts per restart cycle before reaching the dead-letter stream — not infinite retries. Acceptable tradeoff for training context. Production deployment should persist counts in a Redis hash keyed by message ID.  
+**Decided by**: Days 13-14 session, 2026-05-24.  
+**Revisit trigger**: Production deployment or any environment where the worker restarts frequently.
+
+---
+
+### Worker healthcheck strategy
+
+**Decision**: Worker writes `Date.now()` to `/tmp/heartbeat` on startup and every 30 seconds. Docker healthcheck uses `find /tmp/heartbeat -mmin -1` (busybox sh, no extra dependencies). Interval: 30s; retries: 3; start_period: 15s. Detects a running-but-frozen worker; Docker restart policy handles crash recovery.  
+**Decided by**: Days 13-14 session, 2026-05-24.
