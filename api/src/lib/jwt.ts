@@ -22,7 +22,7 @@ export function signToken(payload: Omit<IUserPayload, 'iat' | 'exp'>): string {
 
 export function verifyToken(token: string): IUserPayload {
   // jwt.verify returns string | JwtPayload; our tokens are always objects
-  return jwt.verify(token, getSecret()) as unknown as IUserPayload;
+  return jwt.verify(token, getSecret(), { algorithms: ['HS256'] }) as unknown as IUserPayload;
 }
 
 export function signRefreshToken(payload: Omit<IRefreshPayload, 'iat' | 'exp'>): string {
@@ -30,5 +30,5 @@ export function signRefreshToken(payload: Omit<IRefreshPayload, 'iat' | 'exp'>):
 }
 
 export function verifyRefreshToken(token: string): IRefreshPayload {
-  return jwt.verify(token, getRefreshSecret()) as unknown as IRefreshPayload;
+  return jwt.verify(token, getRefreshSecret(), { algorithms: ['HS256'] }) as unknown as IRefreshPayload;
 }

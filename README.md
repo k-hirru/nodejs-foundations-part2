@@ -1,6 +1,6 @@
 # FlowBoard
 
-Production-grade task management REST API. Monorepo with an Express/Prisma API service and a BullMQ/Redis Stream worker.
+Production-grade task management REST API. Monorepo: an Express/Prisma API service and a Redis Streams worker for async audit logging.
 
 ## Stack
 
@@ -10,21 +10,21 @@ Production-grade task management REST API. Monorepo with an Express/Prisma API s
 | Language | TypeScript 5 — strict mode |
 | API | Express 4 |
 | ORM | Prisma 5 · PostgreSQL 16 |
-| Queue / cache | Redis 7 · ioredis · BullMQ 5 |
+| Cache / streams | Redis 7 · ioredis |
 | Auth | JWT (access 15 m) + refresh token rotation (7 d) |
 | Validation | Zod 3 |
 | Security | Helmet · CORS · express-rate-limit (Redis-backed) |
-| Logging | Winston 3 |
+| Logging | Winston 3 — structured JSON, no PII |
 | Proxy | Nginx (port 80 → api:3000) |
 | Tests | Jest 30 · Supertest · ts-jest |
 
 ## Services
 
-| Service | Image | Port |
+| Service | Image | Exposed port |
 |---|---|---|
-| `postgres` | postgres:16-alpine | internal |
-| `redis` | redis:7-alpine | internal |
-| `api` | ./api | 3000 (direct) · 80 (via nginx) |
+| `postgres` | postgres:16-alpine | internal only |
+| `redis` | redis:7-alpine | internal only |
+| `api` | ./api | 3000 (direct, dev) · 80 (via nginx) |
 | `worker` | ./worker | — |
 | `nginx` | nginx:alpine | 80 |
 
@@ -49,6 +49,7 @@ curl http://localhost/health  # { "success": true, "message": "OK" }
 | `JWT_SECRET` | Signs access tokens (min 32 chars) |
 | `REFRESH_SECRET` | Signs refresh tokens — must differ from `JWT_SECRET` |
 | `JWT_EXPIRES_IN` | Access token lifetime (default `15m`) |
+| `CORS_ORIGIN` | Allowed CORS origin (default `*`) |
 | `NODE_ENV` | `development` or `production` |
 | `PORT` | API HTTP port (default `3000`) |
 
@@ -61,38 +62,46 @@ All routes prefixed `/api/v1/`. All responses use the standard envelope:
 { "success": false, "message": "...", "code": "ERROR_CODE" }
 ```
 
-### Auth — no token required · rate-limited (100 req / 15 min per IP)
+### Auth — no token required
 
-| Method | Path | Body | Success | Description |
+| Method | Path | Body | Success | Rate limit |
 |---|---|---|---|---|
-| POST | `/auth/register` | `{ email, password }` | 201 + tokens | Register new user |
-| POST | `/auth/login` | `{ email, password }` | 200 + tokens | Login |
-| POST | `/auth/refresh` | `{ refreshToken }` | 200 + new tokens | Rotate token pair |
-| POST | `/auth/logout` | `{ refreshToken }` | 204 | Invalidate refresh token |
+| POST | `/auth/register` | `{ email, password }` | 201 + tokens | 100 req / 15 min per IP |
+| POST | `/auth/login` | `{ email, password }` | 200 + tokens | 10 req / 15 min per IP |
+| POST | `/auth/refresh` | `{ refreshToken }` | 200 + new tokens | 100 req / 15 min per IP |
+| POST | `/auth/logout` | `{ refreshToken }` | 204 | 100 req / 15 min per IP |
 
 Token response shape: `{ accessToken: string, refreshToken: string }`
 
-### Boards — Bearer token required
+Password constraints: 8–72 characters. The 72-char upper bound prevents bcrypt silent truncation.
 
-| Method | Path | Body | Success | Description |
-|---|---|---|---|---|
-| GET | `/boards` | — | 200 + array | List own boards |
-| POST | `/boards` | `{ name }` | 201 + board | Create board |
-| GET | `/boards/:id` | — | 200 + board | Get board |
-| PATCH | `/boards/:id` | `{ name }` | 200 + board | Rename board |
-| DELETE | `/boards/:id` | — | 204 | Delete board + cascade tasks |
+### Boards — Bearer token required · rate-limited (300 req / 15 min per user)
 
-### Tasks — Bearer token required
+| Method | Path | Body | Success |
+|---|---|---|---|
+| GET | `/boards` | — | 200 + `Board[]` |
+| POST | `/boards` | `{ name }` | 201 + `Board` |
+| GET | `/boards/:id` | — | 200 + `Board` |
+| PATCH | `/boards/:id` | `{ name }` | 200 + `Board` |
+| DELETE | `/boards/:id` | — | 204 (cascades tasks) |
 
-| Method | Path | Body | Success | Description |
-|---|---|---|---|---|
-| POST | `/tasks` | `{ title, boardId, priority, description? }` | 201 + task | Create task |
-| GET | `/tasks/:id` | — | 200 + task | Get task |
-| PATCH | `/tasks/:id` | `{ title?, priority? }` | 200 + task | Update task |
-| DELETE | `/tasks/:id` | — | 204 | Delete task |
+Board shape: `{ id, name, ownerId, createdAt }`
+
+### Tasks — Bearer token required · rate-limited (300 req / 15 min per user)
+
+| Method | Path | Body | Success |
+|---|---|---|---|
+| POST | `/tasks` | `{ title, boardId, priority, description? }` | 201 + `Task` |
+| GET | `/tasks/:id` | — | 200 + `Task` |
+| PATCH | `/tasks/:id` | `{ title?, priority? }` | 200 + `Task` |
+| DELETE | `/tasks/:id` | — | 204 |
+
+Task shape: `{ id, title, description, status, priority, boardId, createdAt, updatedAt }`
 
 `priority` enum: `LOW` · `MEDIUM` · `HIGH`  
-`status` enum (read-only via HTTP): `TODO` · `IN_PROGRESS` · `REVIEW` · `DONE`
+`status` enum (read-only via HTTP — set by the worker): `TODO` · `IN_PROGRESS` · `REVIEW` · `DONE`
+
+Access control: boards and tasks are scoped to the authenticated user's `ownerId`. Requests for another user's resources return `403 FORBIDDEN`.
 
 ### Error codes
 
@@ -102,20 +111,59 @@ Token response shape: `{ accessToken: string, refreshToken: string }`
 | `INVALID_CREDENTIALS` | 401 | Wrong email or password |
 | `INVALID_REFRESH_TOKEN` | 401 | Expired, malformed, or already-used refresh token |
 | `EMAIL_TAKEN` | 409 | Email already registered |
-| `VALIDATION_ERROR` | 422 | Zod schema failure on request body |
-| `INVALID_ID` | 400 | Path param is not a valid UUID |
-| `BOARD_NOT_FOUND` | 404 | Board does not exist |
-| `TASK_NOT_FOUND` | 404 | Task does not exist |
-| `FORBIDDEN` | 403 | Resource belongs to another user |
-| `RATE_LIMIT_EXCEEDED` | 429 | Auth rate limit hit |
+| `VALIDATION_ERROR` | 422 | Zod schema failure — `message` lists the failing fields |
+| `INVALID_ID` | 400 | Path parameter is not a valid UUID |
+| `BOARD_NOT_FOUND` | 404 | Board does not exist or belongs to another user |
+| `TASK_NOT_FOUND` | 404 | Task does not exist or belongs to another user |
+| `FORBIDDEN` | 403 | Authenticated user does not own this resource |
+| `RATE_LIMIT_EXCEEDED` | 429 | Rate limit hit (see table above for per-route limits) |
+| `ACCOUNT_LOCKED` | 429 | 5 consecutive failed logins — locked for 15 min |
+| `PAYLOAD_TOO_LARGE` | 413 | Request body exceeds the 10 kb limit |
 | `INTERNAL_ERROR` | 500 | Unhandled server error |
 
-## Audit logging
+## Security
 
-Task mutations (create · update · delete) produce two `AuditLog` rows:
+| Control | Implementation |
+|---|---|
+| Security headers | Helmet (CSP, X-Frame-Options, X-Content-Type-Options, …) |
+| CORS | `cors` middleware — origin controlled by `CORS_ORIGIN` env var |
+| Body size limit | `express.json({ limit: '10kb' })` — returns 413 `PAYLOAD_TOO_LARGE` |
+| Input validation | Zod on every mutating route — unknown fields stripped, body reassigned |
+| Auth rate limit | 100 req / 15 min per IP on `/register`, `/refresh`, `/logout` |
+| Login rate limit | 10 req / 15 min per IP on `/login` — tighter to limit credential stuffing |
+| API rate limit | 300 req / 15 min per authenticated `userId` on boards and tasks routes |
+| Account lockout | 5 consecutive bad logins locks the account for 15 min via Redis counter |
+| JWT algorithm pin | `algorithms: ['HS256']` on both `verifyToken` and `verifyRefreshToken` — rejects alg:none and RS/ES variants |
+| Refresh token rotation | Stored as `refresh:{userId}:{tokenId}` in Redis (7 d TTL); `getdel` provides atomic single-use replay protection |
+| Password hashing | bcrypt, 12 salt rounds, max 72 chars enforced by Zod before hashing |
+| PII-free logging | Winston structured JSON — `email`, `password`, `token`, and `req.body` are never logged |
+| Rate limiter isolation | Each limiter uses a distinct Redis key prefix (`rl:auth:`, `rl:login:`, `rl:api:`) to prevent cross-limiter counter bleed |
 
-1. **Controller (sync)** — written atomically inside the Prisma transaction. `processedAt` is `null`.
-2. **Worker (async)** — written by the Redis Stream consumer after it processes `tasks:events`. `processedAt` is a timestamp; `taskId` and `payload` (full event JSON) are populated.
+All rate limiters use `passOnStoreError: true` — requests pass through if Redis is unreachable rather than returning 500. Revisit for production deployments where Redis is a managed service.
+
+## Event pipeline & audit log
+
+Task mutations (create · update · delete) produce two audit entries:
+
+**1. Controller (sync)** — written inside the Prisma transaction. Guarantees atomicity: if the DB write fails, no audit row is created. `processedAt` is `null`.
+
+**2. Worker (async)** — after a successful DB write, the controller publishes to the `tasks:events` Redis Stream (fire-and-forget). The worker consumes this stream and writes a richer `AuditLog` row with `taskId`, `payload` (full event JSON), and `processedAt` timestamp. Worker entries are distinguishable by `processedAt IS NOT NULL`.
+
+### Worker internals
+
+The worker (`worker/src/index.ts`) is a long-running process connected to Redis:
+
+| Parameter | Value |
+|---|---|
+| Stream | `tasks:events` (MAXLEN ~10 000) |
+| Consumer group | `audit-group` |
+| Batch size | 10 messages per `XREADGROUP` |
+| Block timeout | 2 000 ms |
+| Max delivery attempts | 3 |
+| Pending idle threshold | 10 s (XAUTOCLAIM reclaims stalled messages) |
+| Dead-letter stream | `tasks:events:dead` (MAXLEN ~1 000) |
+
+Messages that fail 3 times are moved to `tasks:events:dead` and acknowledged on the main stream. SIGTERM triggers a clean disconnect and exits 0.
 
 ## Testing
 
@@ -123,19 +171,15 @@ Tests run inside the Docker stack against a separate `flowboard_test` database.
 
 ```bash
 # Run full suite
-docker compose exec api npx jest
+docker compose exec api npx jest --forceExit
 
 # Run with coverage report
-docker compose exec api npx jest --coverage
+docker compose exec api npx jest --coverage --forceExit
 ```
 
 Before the first run, create `api/.env.test` (gitignored):
 
-```bash
-# Get the real credentials from the running container first
-docker compose exec api sh -c 'echo $DATABASE_URL'
-
-# Then write api/.env.test — same user/password, different database name:
+```
 DATABASE_URL=postgresql://<user>:<password>@postgres:5432/flowboard_test
 REDIS_URL=redis://redis:6379
 JWT_SECRET=<any 32+ char string>
@@ -145,22 +189,32 @@ NODE_ENV=test
 PORT=3000
 ```
 
-After editing any test file or `jest.config.ts`, rebuild the api container:
+Get the actual credentials from the running container:
+
+```bash
+docker compose exec api sh -c 'echo $DATABASE_URL'
+```
+
+After editing any test file or `jest.config.ts`, rebuild:
 
 ```bash
 docker compose up -d --build api
 ```
 
-### Test coverage
+### Test suite
 
 | Suite | File | Tests |
 |---|---|---|
-| Auth (register · login · refresh · logout) | `auth.test.ts` | 13 |
-| Boards (list · create · get · update · delete) | `boards.test.ts` | 19 |
-| Tasks (create · get · update · delete) | `tasks.test.ts` | 19 |
+| Auth (register · login · refresh · logout) | `auth.test.ts` | 15 |
+| Boards (CRUD + access control) | `boards.test.ts` | 19 |
+| Tasks (CRUD + access control) | `tasks.test.ts` | 19 |
 | Worker / AuditLog | `worker.test.ts` | 8 |
-| Rate limiter | `z_rateLimiter.test.ts` | 3 |
-| **Total** | | **62** |
+| Rate limiters (loginRateLimiter · authRateLimiter) | `z_rateLimiter.test.ts` | 4 |
+| **Total** | | **72** |
+
+Tests run serially (`maxWorkers: 1`) to prevent Redis rate-limiter counters from bleeding across files. Each file calls `cleanDatabase()` in `beforeAll`, which deletes rows in FK-safe order and flushes `rl:*` and `lockout:*` Redis keys.
+
+The Postman collection (`api/tests/integration/flowboard.postman_collection.json`) provides additional manual tests for 413, ACCOUNT_LOCKED, and the authRateLimiter (Collection Runner, 101 iterations).
 
 ## Project structure
 
@@ -168,22 +222,23 @@ docker compose up -d --build api
 .
 ├── api/
 │   ├── prisma/
-│   │   ├── schema.prisma
-│   │   └── seed.ts
+│   │   ├── schema.prisma         # User, Board, Task, AuditLog models
+│   │   └── seed.ts               # dev seed data (upsert with fixed UUIDs)
 │   ├── src/
-│   │   ├── controllers/      # request handlers
-│   │   ├── routes/           # Express routers + Zod schemas
-│   │   ├── middleware/        # auth, validate, rateLimiter
-│   │   ├── errors/           # AppError, globalErrorHandler
-│   │   └── lib/              # db, redis, jwt, events
-│   ├── tests/integration/    # Jest test files + helpers
+│   │   ├── controllers/          # authController, boardController, taskController
+│   │   ├── routes/               # Express routers + Zod schemas
+│   │   ├── middleware/           # auth guard, validateBody, rateLimiter
+│   │   ├── errors/               # AppError class + globalErrorHandler
+│   │   ├── types/                # IUserPayload, Express augmentation
+│   │   └── lib/                  # db, redis, jwt, events, logger
+│   ├── tests/integration/        # Jest test files + helpers (client, db, auth)
 │   ├── jest.config.ts
 │   ├── tsconfig.json
 │   └── tsconfig.test.json
 ├── worker/
 │   └── src/
-│       ├── lib/              # db, logger
-│       └── index.ts          # Redis Stream consumer loop
+│       ├── lib/                  # db singleton, logger
+│       └── index.ts              # Redis Streams consumer loop
 ├── nginx/
 │   └── nginx.conf
 ├── docker-compose.yml
@@ -196,7 +251,11 @@ docker compose up -d --build api
 # Rebuild and restart a single service
 docker compose up -d --build api
 
-# Apply schema changes (project uses db push, not migrate)
+# Type-check without building
+cd api && npx tsc --noEmit
+cd worker && npx tsc --noEmit
+
+# Apply schema changes (project uses db push — no migration files)
 docker compose exec api npx prisma db push
 
 # Regenerate Prisma client after schema change
@@ -205,12 +264,14 @@ docker compose exec api npx prisma generate
 # Seed development data
 docker compose exec api npx prisma db seed
 
-# Prisma Studio (GUI)
-docker compose exec api npx prisma studio
-
-# View logs
+# View structured logs
 docker compose logs -f api
 docker compose logs -f worker
+
+# Inspect Redis state
+docker compose exec redis redis-cli KEYS '*'
+docker compose exec redis redis-cli XLEN tasks:events
+docker compose exec redis redis-cli XLEN tasks:events:dead
 
 # Postgres shell
 docker compose exec postgres psql -U $POSTGRES_USER -d $POSTGRES_DB

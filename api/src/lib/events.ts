@@ -1,4 +1,5 @@
 import { redis } from './redis.js';
+import logger from './logger.js';
 
 interface ITaskEvent {
   taskId: string;
@@ -10,13 +11,13 @@ interface ITaskEvent {
 export async function publishTaskEvent(event: ITaskEvent): Promise<void> {
   try {
     await redis.xadd(
-      'tasks:events', '*',
+      'tasks:events', 'MAXLEN', '~', '10000', '*',
       'taskId',  event.taskId,
       'action',  event.action,
       'userId',  event.userId,
       'payload', JSON.stringify(event.payload),
     );
   } catch (err: unknown) {
-    console.error('[events] xadd failed:', err instanceof Error ? err.message : String(err));
+    logger.error({ msg: '[events] xadd failed', error: err instanceof Error ? err.message : String(err) });
   }
 }

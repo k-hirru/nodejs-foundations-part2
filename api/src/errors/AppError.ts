@@ -45,6 +45,22 @@ export const globalErrorHandler: ErrorRequestHandler = (
     return;
   }
 
+  // Body-parser and other Express middleware throw HttpErrors with a numeric .status property.
+  if (
+    error instanceof Error &&
+    'status' in error &&
+    typeof (error as { status: unknown }).status === 'number'
+  ) {
+    const statusCode = (error as { status: number }).status;
+    const code = statusCode === 413 ? 'PAYLOAD_TOO_LARGE' : 'INTERNAL_ERROR';
+    const body: IErrorResponse = { success: false, message: error.message, code };
+    if (process.env['NODE_ENV'] !== 'production') {
+      body.stack = error.stack;
+    }
+    res.status(statusCode).json(body);
+    return;
+  }
+
   const body: IErrorResponse = {
     success: false,
     message: 'Internal server error',

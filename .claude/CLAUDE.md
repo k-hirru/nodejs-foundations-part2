@@ -46,6 +46,7 @@ For each item — fix it if it's broken, update the doc if it's missing.
 - [ ] `globalErrorHandler` remains the last middleware in `api/src/app.ts`
 - [ ] Any resolved TBD is updated in `decisions.md` with decision, decider, and date
 - [ ] Any new naming or API pattern that differs from conventions is added to `conventions.md`
+- [ ] No new log statements include `req.body`, `email`, `password`, `token`, or any field from the rules.md PII list
 
 ---
 

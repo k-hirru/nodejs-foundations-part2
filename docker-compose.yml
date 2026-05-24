@@ -31,13 +31,14 @@ services:
     build: ./api
     ports:
       - "3000:3000"
-      - "5555:5555"
+      - "127.0.0.1:5555:5555"
     environment:
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       JWT_SECRET: ${JWT_SECRET}
       REFRESH_SECRET: ${REFRESH_SECRET}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-15m}
+      CORS_ORIGIN: ${CORS_ORIGIN:-*}
       NODE_ENV: ${NODE_ENV:-production}
       PORT: 3000
     depends_on:
