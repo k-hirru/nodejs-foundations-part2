@@ -127,6 +127,8 @@ import { validateBody } from '../middleware/validate.js';
 router.post('/', validateBody(createTaskSchema), createHandler);
 ```
 
+**Zod schema strictness** — schemas use Zod's default strip mode (not `.strict()`). Unknown fields in the request body are silently discarded when `validateBody` assigns `req.body = result.data`. Do not add `.strict()` — it would turn extra fields into 422 errors, which is a breaking change with no security benefit given that the middleware reassignment already prevents unknown fields from reaching controllers.
+
 ---
 
 ## API Conventions
@@ -165,6 +167,7 @@ router.post('/', validateBody(createTaskSchema), createHandler);
 | `JWT_EXPIRES_IN` | api | Access token lifetime (default `15m`) |
 | `NODE_ENV` | api, worker | `development` or `production` |
 | `PORT` | api | HTTP server port (default `3000`) |
+| `CORS_ORIGIN` | api | Allowed CORS origin — use `*` for dev, exact domain in production |
 
 Template: `.env.example` at repo root.
 
@@ -212,6 +215,7 @@ docker compose down -v
 - Refresh tokens stored in Redis as `refresh:{userId}:{tokenId}`, value `"1"`, 7d TTL. Rotation uses `redis.getdel()` for atomic replay protection (prevents TOCTOU race).
 - Duplicate email on register → 409 with code `EMAIL_TAKEN`
 - Invalid credentials on login → 401 with code `INVALID_CREDENTIALS` (no email-existence leak)
+- Account locked (≥5 failed logins within 15 min) → 429 with code `ACCOUNT_LOCKED`
 - Invalid/expired/already-used refresh token → 401 with code `INVALID_REFRESH_TOKEN`
 
 ### AuditLog pattern
@@ -285,7 +289,7 @@ Task mutations (create, update, delete) publish to a Redis Stream for async audi
 export async function publishTaskEvent(event: ITaskEvent): Promise<void>
 ```
 - Fire-and-forget wrapper around `redis.xadd('tasks:events', '*', ...)`.
-- Has its own `try/catch` — never throws, logs to `console.error` on failure.
+- Has its own `try/catch` — never throws, logs via `logger.error` on failure.
 - Called with `void publishTaskEvent(...)` (no `await`) right before the response in each task handler.
 - Redis instance: `api/src/lib/redis.ts` (`maxRetriesPerRequest: 0` — fails fast if Redis is down, never blocks the response).
 
@@ -379,16 +383,32 @@ afterAll(async () => { await db.$disconnect(); });
 
 ## Security Baseline
 
-- **Implemented**: Helmet headers, CORS, Redis-backed rate limiting, Zod input validation, JWT auth with refresh token rotation, AuditLog on task mutations (dual: sync transaction + async Redis Stream)
+- **Implemented**: Helmet headers, CORS, Redis-backed rate limiting (per-IP for auth, per-userId for API routes), login-specific rate limit, account lockout, JWT HS256 algorithm pinned on verify, bcrypt max 72-char password length, Zod input validation, JWT auth with refresh token rotation, structured Winston logging for auth events, AuditLog on task mutations (dual: sync transaction + async Redis Stream), Redis stream MAXLEN trimming
 - **Pending**: XSS output escaping, security event monitoring
+- **Deferred to production**: TLS/HTTPS (deployment layer), Redis authentication (internal network isolation sufficient for dev), fail-closed rate limiting (passOnStoreError remains true for dev)
 
 ## Rate Limiting
 
-- Middleware: `api/src/middleware/rateLimiter.ts` — export `authRateLimiter`
+Three limiters, all in `api/src/middleware/rateLimiter.ts`:
+
+| Export | Window | Max | Key | Applied to |
+|---|---|---|---|---|
+| `authRateLimiter` | 15 min | 100 | `req.ip` | `POST /auth/register`, `/auth/refresh`, `/auth/logout` |
+| `loginRateLimiter` | 15 min | 10 | `req.ip` | `POST /auth/login` only — tighter to limit credential stuffing |
+| `apiRateLimiter` | 15 min | 300 | `res.locals.user.userId` | All `/api/v1/tasks/*` and `/api/v1/boards/*` routes (after `authMiddleware`) |
+
 - Store: `rate-limit-redis` `RedisStore` backed by the ioredis singleton in `api/src/lib/redis.ts`
-- Config: 15-minute window (`windowMs: 900_000`), 100 requests per IP (`max: 100`)
-- Key: `req.ip` — requires `app.set('trust proxy', 1)` in `app.ts` so nginx forwards the real client IP
+- **Each limiter has a unique Redis key prefix** (`rl:auth:`, `rl:login:`, `rl:api:`). Without unique prefixes all three limiters share the same counter for a given IP, which caused test failures when `/register` requests consumed the `/login` quota. Any new limiter must pass a distinct prefix to `makeRedisStore(prefix)`.
+- The `rl:*` glob in `cleanDatabase()` covers all three prefixes — no change needed there when adding a new limiter as long as the prefix starts with `rl:`.
+- `app.set('trust proxy', 1)` in `app.ts` is required so `req.ip` reflects the real client IP from nginx
 - Exceeded: `next(new AppError('Too many requests...', 429, 'RATE_LIMIT_EXCEEDED'))` → standard error envelope
 - Fail-open (`passOnStoreError: true`): when Redis is unavailable, requests pass through instead of returning 500
-- Redis client options: `maxRetriesPerRequest: 0` — commands fail fast on disconnect rather than retrying 20 times
-- Applied to: `POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, and `POST /api/v1/auth/logout` (before `validateBody`)
+- `apiRateLimiter` logs a `logger.warn` if `res.locals.user.userId` is unexpectedly missing and falls back to `req.ip`
+
+## Account Lockout
+
+- Key pattern: `lockout:{email}` in Redis, value = failure count (integer string)
+- TTL: 900 s (15 min), set with `NX` on first failure to keep a fixed window
+- Threshold: 5 consecutive failures → subsequent logins return 429 `ACCOUNT_LOCKED` without hitting the DB
+- Reset: successful login deletes the key with `redis.del(lockKey)`
+- Race note: the del-then-incr sequence on a concurrent failure has an acceptable race — worst case is one extra lockout cycle (documented in `authController.ts`)

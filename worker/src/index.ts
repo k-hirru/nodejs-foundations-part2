@@ -96,7 +96,7 @@ async function processMessage(msgId: string, rawFields: string[]): Promise<void>
     if (attempts >= MAX_ATTEMPTS) {
       try {
         await redis.xadd(
-          STREAM_DEAD, '*',
+          STREAM_DEAD, 'MAXLEN', '~', '1000', '*',
           ...rawFields,
           'originalMsgId', msgId,
           'error', err instanceof Error ? err.message : String(err),

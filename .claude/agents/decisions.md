@@ -108,6 +108,42 @@ Options: `prisma/seed.ts` via `prisma db seed`, dedicated `npm run seed` script,
 
 ---
 
+### TLS / HTTPS
+
+**Decision**: Not implemented at the application or nginx layer. TLS termination belongs at the deployment layer (load balancer, cloud ACM, or a provisioned reverse proxy with certificates). nginx already forwards `X-Forwarded-Proto` so the app is ready for TLS offload without code changes. For this training environment, plaintext on port 80 is acceptable within the Docker internal network.  
+**Decided by**: OWASP security audit session, 2026-05-22.  
+**Date**: 2026-05-22.  
+**Revisit trigger**: When deploying to a real host or cloud provider with a domain name. At that point: obtain certs (e.g., certbot or ACM), configure nginx for SSL termination, add HSTS to nginx config, redirect port 80 → 443.
+
+---
+
+### Redis authentication
+
+**Decision**: No Redis password (`requirepass`) configured. The Redis service is bound to `flowboard_net` (Docker internal bridge network) with no published host port. All containers on that network are trusted services in this stack. Adding `requirepass` requires coordinating a shared secret across all three consumers (api, worker, test runner) and adds operational complexity with no security benefit in the current single-machine Docker setup.  
+**Decided by**: OWASP security audit session, 2026-05-22.  
+**Date**: 2026-05-22.  
+**Revisit trigger**: Multi-tenant hosting, shared infrastructure, or the Redis port is published to the host or an external network.
+
+---
+
+### Rate-limiter fail-open (`passOnStoreError`)
+
+**Decision**: `passOnStoreError: true` on all three rate limiters (`authRateLimiter`, `loginRateLimiter`, `apiRateLimiter`). When Redis is unavailable, requests pass through rather than returning 500. For this training environment where Redis may be stopped and restarted independently, fail-open keeps the API functional during Redis downtime. The tradeoff is that rate limiting is silently disabled during a Redis outage.  
+**Decided by**: OWASP security audit session, 2026-05-22.  
+**Date**: 2026-05-22.  
+**Revisit trigger**: Production deployment where Redis is a managed, always-available service. At that point, set `passOnStoreError: false` so a Redis failure returns 503 rather than bypassing rate limits.
+
+---
+
+### Zod schema strictness (`.strict()` vs strip mode)
+
+**Decision**: All Zod schemas use the default strip mode — unknown fields are silently discarded rather than rejected. `.strict()` is not applied to any schema. `validateBody` assigns `req.body = result.data` after parsing, so only declared fields ever reach controllers. Adding `.strict()` would cause clients that send extra fields to receive 422, a breaking change with no security benefit given the middleware reassignment. Convention documented in `conventions.md` under Error Handling Conventions.  
+**Decided by**: OWASP security audit session, 2026-05-22.  
+**Date**: 2026-05-22.  
+**Revisit trigger**: Never, unless a handler is introduced that reads `req.body` directly without going through `validateBody`.
+
+---
+
 ### Audit log strategy — sync transaction vs async Redis Stream
 **Question**: Should audit logging be synchronous (in-transaction with the task mutation) or async (via Redis Stream consumer)?
 

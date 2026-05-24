@@ -3,6 +3,15 @@ import { RedisStore } from 'rate-limit-redis';
 import type { Request, Response, NextFunction } from 'express';
 import { AppError } from '../errors/AppError.js';
 import { redis } from '../lib/redis.js';
+import logger from '../lib/logger.js';
+
+type SendCommand = (...args: string[]) => Promise<boolean | number | string | (boolean | number | string)[]>;
+
+function makeRedisStore(prefix: string): RedisStore {
+  const sendCommand: SendCommand = (...args) =>
+    redis.call(args[0] as string, ...args.slice(1)) as unknown as ReturnType<SendCommand>;
+  return new RedisStore({ sendCommand, prefix });
+}
 
 export const authRateLimiter = rateLimit({
   windowMs: 900_000,
@@ -15,9 +24,38 @@ export const authRateLimiter = rateLimit({
   handler: (_req: Request, _res: Response, next: NextFunction): void => {
     next(new AppError('Too many requests, please try again later.', 429, 'RATE_LIMIT_EXCEEDED'));
   },
-  store: new RedisStore({
-    // ioredis call() resolves to Promise<unknown>; rate-limit-redis expects a narrower type
-    sendCommand: (...args: string[]): Promise<boolean | number | string | (boolean | number | string)[]> =>
-      redis.call(args[0] as string, ...args.slice(1)) as unknown as Promise<boolean | number | string | (boolean | number | string)[]>,
-  }),
+  store: makeRedisStore('rl:auth:'),
+});
+
+export const loginRateLimiter = rateLimit({
+  windowMs: 900_000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  passOnStoreError: true,
+  keyGenerator: (req: Request): string => req.ip ?? 'unknown',
+  handler: (_req: Request, _res: Response, next: NextFunction): void => {
+    next(new AppError('Too many login attempts, please try again later.', 429, 'RATE_LIMIT_EXCEEDED'));
+  },
+  store: makeRedisStore('rl:login:'),
+});
+
+export const apiRateLimiter = rateLimit({
+  windowMs: 900_000,
+  max: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  passOnStoreError: true,
+  keyGenerator: (_req: Request, res: Response): string => {
+    const userId = (res.locals['user'] as { userId?: string } | undefined)?.userId;
+    if (userId === undefined) {
+      logger.warn({ msg: 'apiRateLimiter: res.locals.user.userId missing, falling back to IP', ip: _req.ip });
+      return _req.ip ?? 'unknown';
+    }
+    return userId;
+  },
+  handler: (_req: Request, _res: Response, next: NextFunction): void => {
+    next(new AppError('Too many requests, please try again later.', 429, 'RATE_LIMIT_EXCEEDED'));
+  },
+  store: makeRedisStore('rl:api:'),
 });

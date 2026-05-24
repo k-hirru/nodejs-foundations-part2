@@ -1,4 +1,5 @@
 import Redis from 'ioredis';
+import logger from './logger.js';
 
 const REDIS_URL: string = process.env['REDIS_URL'] ?? 'redis://localhost:6379';
 
@@ -8,9 +9,9 @@ export const redis = new Redis(REDIS_URL, {
 });
 
 redis.on('connect', (): void => {
-  console.log('Redis connected');
+  logger.info({ msg: 'Redis connected' });
 });
 
 redis.on('error', (err: Error): void => {
-  console.error('Redis connection error:', err.message);
+  logger.error({ msg: 'Redis connection error', error: err.message });
 });

@@ -2,28 +2,23 @@ import Redis from 'ioredis';
 import { api, db } from './helpers/client.js';
 import { cleanDatabase } from './helpers/db.js';
 
-// Runs last (z_ prefix) so rate-limit exhaustion does not pollute other test files.
+// Runs last (z_ prefix) to keep the large request loops from interfering with other files.
 
 beforeAll(async () => {
   await cleanDatabase();
-
-  // Flush Redis to reset the rate-limit counter for this IP before the test.
-  const redis = new Redis(process.env['REDIS_URL'] ?? 'redis://redis:6379');
-  await redis.flushall();
-  redis.disconnect();
 });
 
 afterAll(async () => {
   await db.$disconnect();
 });
 
-// ─── Rate limiter ─────────────────────────────────────────────────────────────
+// ─── loginRateLimiter — POST /auth/login ─────────────────────────────────────
 
-describe('Auth rate limiter (100 req / 15 min per IP)', () => {
-  const LIMIT = 100;
+describe('loginRateLimiter (10 req / 15 min per IP)', () => {
+  const LIMIT = 10;
 
   it(
-    'allows the first 100 requests (returns non-429)',
+    'allows the first 10 requests (returns non-429)',
     async () => {
       for (let i = 0; i < LIMIT; i++) {
         const res = await api
@@ -34,14 +29,60 @@ describe('Auth rate limiter (100 req / 15 min per IP)', () => {
         expect(res.status).not.toBe(429);
       }
     },
-    // 100 sequential HTTP requests may take > 5 s; raise the Jest timeout.
+    15_000,
+  );
+
+  it('returns 429 RATE_LIMIT_EXCEEDED on the 11th request', async () => {
+    const res = await api
+      .post('/api/v1/auth/login')
+      .send({ email: 'overflow@example.com', password: 'password123' });
+
+    expect(res.status).toBe(429);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('RATE_LIMIT_EXCEEDED');
+  });
+});
+
+// ─── authRateLimiter — POST /auth/register ───────────────────────────────────
+
+describe('authRateLimiter (100 req / 15 min per IP)', () => {
+  const LIMIT = 100;
+
+  beforeAll(async () => {
+    // All three rate limiters share the same 'rl:' key prefix. Flush rl:* so the
+    // 11 requests from the loginRateLimiter describe above do not reduce this window.
+    const redis = new Redis(process.env['REDIS_URL'] ?? 'redis://redis:6379');
+    try {
+      const keys = await redis.keys('rl:*');
+      if (keys.length > 0) {
+        const pipeline = redis.pipeline();
+        keys.forEach(k => pipeline.del(k));
+        await pipeline.exec();
+      }
+    } finally {
+      redis.disconnect();
+    }
+  });
+
+  it(
+    'allows the first 100 requests (returns non-429)',
+    async () => {
+      for (let i = 0; i < LIMIT; i++) {
+        const res = await api
+          .post('/api/v1/auth/register')
+          .send({ email: `rl_reg${i}@example.com`, password: 'password123' });
+
+        // Each request succeeds (201) or fails for non-rate-limit reasons — must NOT be 429.
+        expect(res.status).not.toBe(429);
+      }
+    },
     30_000,
   );
 
   it('returns 429 RATE_LIMIT_EXCEEDED on the 101st request', async () => {
     const res = await api
-      .post('/api/v1/auth/login')
-      .send({ email: 'overflow@example.com', password: 'password123' });
+      .post('/api/v1/auth/register')
+      .send({ email: 'rl_reg_overflow@example.com', password: 'password123' });
 
     expect(res.status).toBe(429);
     expect(res.body.success).toBe(false);

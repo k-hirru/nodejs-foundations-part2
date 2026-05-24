@@ -2,7 +2,7 @@
   "info": {
     "name": "FlowBoard API",
     "_postman_id": "fb000001-0000-0000-0000-000000000001",
-    "description": "Full endpoint coverage for FlowBoard.\n\nRun folders in order: Auth \u2192 Health \u2192 Boards \u2192 Tasks \u2192 Per-User Scoping \u2192 Error Handling \u2192 Rate Limit.\n\nAuth registers two users (User A and User B) and saves their tokens to {{accessToken}} and {{accessToken2}}.\nBoards/Tasks folders operate as User A and chain IDs into {{createdBoardId}} and {{createdTaskId}}.\nPer-User Scoping verifies User B is blocked from User A's resources (403 FORBIDDEN), then User A cleans up.\n\nBase URL default: http://localhost (nginx \u2192 api:3000).",
+    "description": "Full endpoint coverage for FlowBoard.\n\nRun folders in order: Auth \u2192 Health \u2192 Boards \u2192 Tasks \u2192 Per-User Scoping \u2192 Error Handling \u2192 Rate Limit.\n\nAuth registers two users (User A and User B) and saves their tokens to {{accessToken}} and {{accessToken2}}.\nBoards/Tasks folders operate as User A and chain IDs into {{createdBoardId}} and {{createdTaskId}}.\nPer-User Scoping verifies User B is blocked from User A's resources (403 FORBIDDEN), then User A cleans up.\nError Handling covers 401, 403, 404, 422, 400, 413 (PAYLOAD_TOO_LARGE), and 429 (ACCOUNT_LOCKED).\nRate Limit folder: run via Collection Runner (101 iterations, flush Redis first) to probe authRateLimiter on /auth/register.\n\nBase URL default: http://localhost (nginx \u2192 api:3000).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -1492,15 +1492,35 @@
               }
             }
           ]
-        }
-      ]
-    },
-    {
-      "name": "Rate Limit Test",
-      "description": "Run via Collection Runner: 101 iterations, 0 ms delay.\nFlush state first: docker compose exec redis redis-cli FLUSHALL\nIterations 0-99 expect 200/401. Iteration 100 expects 429 RATE_LIMIT_EXCEEDED.",
-      "item": [
+        },
         {
-          "name": "POST /api/v1/auth/login \u2014 rate limit probe",
+          "name": "413 \u2014 Body too large (PAYLOAD_TOO_LARGE)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('_largeBody', JSON.stringify({email: 'test@example.com', password: 'A'.repeat(11000)}));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 413', () => pm.response.to.have.status(413));",
+                  "pm.test('Error envelope: PAYLOAD_TOO_LARGE', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.message).to.be.a('string').and.not.empty;",
+                  "  pm.expect(j.code).to.equal('PAYLOAD_TOO_LARGE');",
+                  "});"
+                ]
+              }
+            }
+          ],
           "request": {
             "method": "POST",
             "header": [
@@ -1511,7 +1531,87 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"test@example.com\",\n  \"password\": \"password123\"\n}",
+              "raw": "{{_largeBody}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            }
+          }
+        },
+        {
+          "name": "429 \u2014 Account locked after 5 bad logins (ACCOUNT_LOCKED)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const email = 'locktest+' + Date.now() + '@flowboard.test';",
+                  "pm.collectionVariables.set('_lockEmail', email);",
+                  "const baseUrl = pm.collectionVariables.get('baseUrl');",
+                  "",
+                  "function badLogin(remaining, done) {",
+                  "  if (remaining === 0) { done(); return; }",
+                  "  pm.sendRequest({",
+                  "    url: baseUrl + '/api/v1/auth/login',",
+                  "    method: 'POST',",
+                  "    header: {'Content-Type': 'application/json'},",
+                  "    body: {mode: 'raw', raw: JSON.stringify({email, password: 'wrongpassword'})}",
+                  "  }, function(err, res) { badLogin(remaining - 1, done); });",
+                  "}",
+                  "",
+                  "pm.sendRequest({",
+                  "  url: baseUrl + '/api/v1/auth/register',",
+                  "  method: 'POST',",
+                  "  header: {'Content-Type': 'application/json'},",
+                  "  body: {mode: 'raw', raw: JSON.stringify({email, password: 'password123'})}",
+                  "}, function(err, res) {",
+                  "  badLogin(5, function() {});",
+                  "});"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status is 429', () => pm.response.to.have.status(429));",
+                  "pm.test('Error envelope: ACCOUNT_LOCKED', () => {",
+                  "  const j = pm.response.json();",
+                  "  pm.expect(j.success).to.be.false;",
+                  "  pm.expect(j.message).to.be.a('string').and.not.empty;",
+                  "  pm.expect(j.code).to.equal('ACCOUNT_LOCKED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{_lockEmail}}\",\n  \"password\": \"wrongpassword\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -1530,8 +1630,26 @@
                 "login"
               ]
             }
-          },
+          }
+        }
+      ]
+    },
+    {
+      "name": "Rate Limit Test",
+      "description": "Tests authRateLimiter (100 req / 15 min per IP) on POST /auth/register.\nRun via Collection Runner: 101 iterations, 0 ms delay.\nFlush state first: docker compose exec redis redis-cli FLUSHALL\nIterations 0-99 expect 201 (unique email per iteration). Iteration 100 expects 429 RATE_LIMIT_EXCEEDED.",
+      "item": [
+        {
+          "name": "POST /api/v1/auth/register \u2014 rate limit probe (authRateLimiter)",
           "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('_rlEmail', 'rl+' + pm.info.iteration + '.' + Date.now() + '@flowboard.test');"
+                ]
+              }
+            },
             {
               "listen": "test",
               "script": {
@@ -1539,8 +1657,8 @@
                 "exec": [
                   "const iteration = pm.info.iteration;",
                   "if (iteration < 100) {",
-                  "  pm.test('Not rate limited (200 or 401)', () => {",
-                  "    pm.expect(pm.response.code).to.be.oneOf([200, 401]);",
+                  "  pm.test('Not rate limited (201)', () => {",
+                  "    pm.expect(pm.response.code).to.equal(201);",
                   "  });",
                   "} else {",
                   "  pm.test('Rate limit enforced \u2014 429', () => {",
@@ -1555,7 +1673,37 @@
                 ]
               }
             }
-          ]
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{_rlEmail}}\",\n  \"password\": \"password123\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/register",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "register"
+              ]
+            }
+          }
         }
       ]
     }
