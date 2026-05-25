@@ -50,7 +50,7 @@ curl http://localhost/ready   # { "success": true, "message": "OK" } — probes 
 | `JWT_SECRET` | Signs access tokens (min 32 chars) |
 | `REFRESH_SECRET` | Signs refresh tokens — must differ from `JWT_SECRET` |
 | `JWT_EXPIRES_IN` | Access token lifetime (default `15m`) |
-| `CORS_ORIGIN` | Allowed CORS origin (default `*`) |
+| `CORS_ORIGIN` | Allowed CORS origin. **Required in production** — process crashes at startup if unset when `NODE_ENV=production`. Defaults to `*` in development only. |
 | `NODE_ENV` | `development` or `production` |
 | `PORT` | API HTTP port (default `3000`) |
 | `LOG_LEVEL` | Pino log level: `debug` · `info` · `warn` · `error` (default `info`) |
@@ -140,7 +140,7 @@ Access control: boards and tasks are scoped to the authenticated user's `ownerId
 | Control | Implementation |
 |---|---|
 | Security headers | Helmet (CSP, X-Frame-Options, X-Content-Type-Options, …) |
-| CORS | `cors` middleware — origin controlled by `CORS_ORIGIN` env var |
+| CORS | `cors` middleware — origin controlled by `CORS_ORIGIN` env var; startup crashes if unset in production to prevent accidental wildcard CORS |
 | Body size limit | `express.json({ limit: '10kb' })` — returns 413 `PAYLOAD_TOO_LARGE` |
 | Input validation | Zod on every mutating route — unknown fields stripped, body reassigned |
 | Auth rate limit | 100 req / 15 min per IP on `/register`, `/refresh`, `/logout` |
@@ -233,16 +233,19 @@ docker compose up -d --build api
 
 | Suite | File | Tests |
 |---|---|---|
-| Auth (register · login · refresh · logout) | `auth.test.ts` | 15 |
-| Boards (CRUD + access control) | `boards.test.ts` | 19 |
-| Tasks (CRUD + access control) | `tasks.test.ts` | 19 |
-| Worker / AuditLog | `worker.test.ts` | 8 |
-| Rate limiters (loginRateLimiter · authRateLimiter) | `z_rateLimiter.test.ts` | 4 |
-| **Total** | | **72** |
+| Auth (register · login · refresh · logout · account lockout) | `auth.test.ts` | 17 |
+| Boards (CRUD + access control) | `boards.test.ts` | 24 |
+| Tasks (CRUD + access control) | `tasks.test.ts` | 24 |
+| Worker / AuditLog | `worker.test.ts` | 5 |
+| Error paths (500s · P2025 race conditions) | `error-paths.test.ts` | 10 |
+| Rate limiters (login · auth · api) | `z_rateLimiter.test.ts` | 5 |
+| **Total** | | **85** |
 
 Tests run serially (`maxWorkers: 1`) to prevent Redis rate-limiter counters from bleeding across files. Each file calls `cleanDatabase()` in `beforeAll`, which deletes rows in FK-safe order and flushes `rl:*` and `lockout:*` Redis keys.
 
-The Postman collection (`api/tests/integration/flowboard.postman_collection.json`) provides additional manual tests for 413, ACCOUNT_LOCKED, and the authRateLimiter (Collection Runner, 101 iterations).
+Coverage threshold is 80% on all metrics (lines, branches, functions, statements). The suite currently achieves 100% on all covered source files.
+
+The Postman collection (`api/tests/integration/flowboard.postman_collection.json`) provides additional manual tests for 413, ACCOUNT_LOCKED, and the authRateLimiter (Collection Runner, 101 iterations). After a successful logout the collection clears `{{accessToken}}` and `{{refreshToken}}`, mirroring real frontend behaviour.
 
 ## Project structure
 
