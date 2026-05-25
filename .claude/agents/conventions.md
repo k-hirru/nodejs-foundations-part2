@@ -167,7 +167,7 @@ router.post('/', validateBody(createTaskSchema), createHandler);
 | `JWT_EXPIRES_IN` | api | Access token lifetime (default `15m`) |
 | `NODE_ENV` | api, worker | `development` or `production` |
 | `PORT` | api | HTTP server port (default `3000`) |
-| `CORS_ORIGIN` | api | Allowed CORS origin — use `*` for dev, exact domain in production |
+| `CORS_ORIGIN` | api | Allowed CORS origin. **Required in production** — process crashes at startup if unset when `NODE_ENV=production`. Defaults to `*` in development only. |
 | `LOG_LEVEL` | api, worker | Pino log level: `debug` \| `info` \| `warn` \| `error` (default `info`) |
 
 Template: `.env.example` at repo root.

@@ -11,6 +11,8 @@ export const httpLogger = pinoHttp({
     };
   },
   customSuccessMessage(req: IncomingMessage, res: ServerResponse, _responseTime: number): string {
+    // Express guarantees req.method and req.url are set; ?? fallbacks exist for TypeScript strictness only
+    /* istanbul ignore next */
     return `${req.method ?? 'UNKNOWN'} ${req.url ?? ''} → ${res.statusCode}`;
   },
   autoLogging: {

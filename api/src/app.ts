@@ -16,7 +16,21 @@ const app: Application = express();
 
 app.set('trust proxy', 1);
 app.use(helmet());
-app.use(cors({ origin: process.env['CORS_ORIGIN'] ?? '*' }));
+
+const _corsOrigin = ((): string => {
+  const origin = process.env['CORS_ORIGIN'];
+  if (process.env['NODE_ENV'] === 'production') {
+    if (!origin) {
+      throw new Error(
+        'CORS_ORIGIN environment variable is required in production. ' +
+        'Set it to an allowed origin (e.g. https://example.com).',
+      );
+    }
+    return origin;
+  }
+  return origin ?? '*';
+})();
+app.use(cors({ origin: _corsOrigin }));
 app.use(express.json({ limit: '10kb' }));
 app.use(httpLogger);
 
