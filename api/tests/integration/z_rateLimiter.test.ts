@@ -1,5 +1,6 @@
 import Redis from 'ioredis';
 import { api, db } from './helpers/client.js';
+import { registerAndLogin } from './helpers/auth.js';
 import { cleanDatabase } from './helpers/db.js';
 
 // Runs last (z_ prefix) to keep the large request loops from interfering with other files.
@@ -88,4 +89,49 @@ describe('authRateLimiter (100 req / 15 min per IP)', () => {
     expect(res.body.success).toBe(false);
     expect(res.body.code).toBe('RATE_LIMIT_EXCEEDED');
   });
+});
+
+// ─── apiRateLimiter — GET /api/v1/boards ─────────────────────────────────────
+
+describe('apiRateLimiter (300 req / 15 min per user)', () => {
+  let token: string;
+
+  beforeAll(async () => {
+    // authRateLimiter describe exhausted rl:auth:*. Flush all rl:* keys so
+    // the register and login calls below are not rate-limited.
+    const redis = new Redis(process.env['REDIS_URL'] ?? 'redis://redis:6379');
+    try {
+      const keys = await redis.keys('rl:*');
+      if (keys.length > 0) {
+        const pipeline = redis.pipeline();
+        keys.forEach(k => pipeline.del(k));
+        await pipeline.exec();
+      }
+    } finally {
+      redis.disconnect();
+    }
+
+    const tokens = await registerAndLogin('api-ratelimit@example.com');
+    token = tokens.accessToken;
+  });
+
+  it(
+    'returns 429 RATE_LIMIT_EXCEEDED on the 301st request to a protected endpoint',
+    async () => {
+      // Send 300 requests — each increments the per-user counter, none should be 429.
+      for (let i = 0; i < 300; i++) {
+        await api.get('/api/v1/boards').set('Authorization', `Bearer ${token}`);
+      }
+
+      // The 301st request must hit the apiRateLimiter handler.
+      const res = await api
+        .get('/api/v1/boards')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(429);
+      expect(res.body.success).toBe(false);
+      expect(res.body.code).toBe('RATE_LIMIT_EXCEEDED');
+    },
+    120_000,
+  );
 });

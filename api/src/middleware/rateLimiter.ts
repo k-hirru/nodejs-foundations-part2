@@ -20,7 +20,10 @@ export const authRateLimiter = rateLimit({
   legacyHeaders: false,
   // when Redis is unavailable, pass requests through rather than returning 500
   passOnStoreError: true,
-  keyGenerator: (req: Request): string => req.ip ?? 'unknown',
+  keyGenerator: (req: Request): string => {
+    /* istanbul ignore next: Express always sets req.ip; fallback exists for TypeScript strictness only */
+    return req.ip ?? 'unknown';
+  },
   handler: (_req: Request, _res: Response, next: NextFunction): void => {
     next(new AppError('Too many requests, please try again later.', 429, 'RATE_LIMIT_EXCEEDED'));
   },
@@ -33,7 +36,10 @@ export const loginRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   passOnStoreError: true,
-  keyGenerator: (req: Request): string => req.ip ?? 'unknown',
+  keyGenerator: (req: Request): string => {
+    /* istanbul ignore next: Express always sets req.ip; fallback exists for TypeScript strictness only */
+    return req.ip ?? 'unknown';
+  },
   handler: (_req: Request, _res: Response, next: NextFunction): void => {
     next(new AppError('Too many login attempts, please try again later.', 429, 'RATE_LIMIT_EXCEEDED'));
   },
@@ -48,6 +54,9 @@ export const apiRateLimiter = rateLimit({
   passOnStoreError: true,
   keyGenerator: (_req: Request, res: Response): string => {
     const userId = (res.locals['user'] as { userId?: string } | undefined)?.userId;
+    // authMiddleware always sets res.locals.user before apiRateLimiter runs;
+    // this fallback is unreachable in the configured middleware stack.
+    /* istanbul ignore next */
     if (userId === undefined) {
       logger.warn({ msg: 'apiRateLimiter: res.locals.user.userId missing, falling back to IP', ip: _req.ip });
       return _req.ip ?? 'unknown';

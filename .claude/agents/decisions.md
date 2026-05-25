@@ -188,3 +188,19 @@ Options: `prisma/seed.ts` via `prisma db seed`, dedicated `npm run seed` script,
 
 **Decision**: Worker writes `Date.now()` to `/tmp/heartbeat` on startup and every 30 seconds. Docker healthcheck uses `find /tmp/heartbeat -mmin -1` (busybox sh, no extra dependencies). Interval: 30s; retries: 3; start_period: 15s. Detects a running-but-frozen worker; Docker restart policy handles crash recovery.  
 **Decided by**: Days 13-14 session, 2026-05-24.
+
+---
+
+## Decisions made — 2026-05-24 (post-audit fixes)
+
+### CORS origin — production startup guard
+
+**Decision**: CORS origin defaults to `*` in development only (`NODE_ENV !== 'production'`). In production, `CORS_ORIGIN` environment variable must be set explicitly; the process throws at startup if it is absent. Rationale: silent wildcard in production is a security vulnerability — all browser clients from any origin would be allowed. `app.ts` enforces this at module load time via an IIFE that throws before Express can bind. `.env.example` documents the requirement.  
+**Decided by**: Post-audit fix session, 2026-05-24.
+
+---
+
+### nginx healthcheck — use 127.0.0.1 not localhost
+
+**Decision**: The nginx Docker healthcheck uses `http://127.0.0.1/nginx-health` instead of `http://localhost/nginx-health`. In nginx:alpine, `localhost` resolves to IPv6 `[::1]` but nginx listens on IPv4 only (`listen 80;`), causing every healthcheck to fail with "Connection refused". Forcing `127.0.0.1` ensures the wget probe reaches the IPv4 listener.  
+**Decided by**: Post-audit fix session, 2026-05-24.
