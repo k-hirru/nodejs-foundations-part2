@@ -29,18 +29,18 @@ These items were TBD at the start of the project. Each must be filled in before 
 
 ---
 
-## Still open
+## Decisions made — 2026-05-25
 
 ### Pagination
-**Question**: What format should paginated list endpoints use?
 
-Options:
-- Cursor-based: `{ data: T[], nextCursor: string | null }`
-- Offset-based: `{ data: T[], total: number, page: number, pageSize: number }`
+**Decision**: Split by entity:
 
-**Decision**: —  
-**Decided by**: —  
-**Date**: —
+- **Boards** (`GET /api/v1/boards`) — offset-based. Boards are low-cardinality per user; a total count is useful for UI pagination controls; page-jumping is expected. Response shape: `{ data: Board[], total: number, page: number, pageSize: number }`.
+- **Tasks** (`GET /api/v1/boards/:boardId/tasks`) — cursor-based (Prisma keyset on `id`). Tasks are high-cardinality and frequently mutated; offset pagination produces ghost rows and skips as inserts/deletes shift the window. Prisma implementation: `cursor: { id: lastId }, skip: 1, take: N`. Response shape: `{ data: Task[], nextCursor: string | null }` where `nextCursor` is the `id` of the last item in the current page, or `null` when no more pages exist.
+- **AuditLog GET endpoint** (if added in future) — cursor-based, same shape as tasks. AuditLog is append-only and unbounded; offset scanning at high row counts is costly and total count is not meaningful. The worker itself uses Redis Stream IDs via `XREADGROUP`/`XAUTOCLAIM` — those are already cursor-based and require no separate pagination decision.
+
+**Decided by**: Session, 2026-05-25.  
+**Date**: 2026-05-25.
 
 ---
 
@@ -204,3 +204,20 @@ Options: `prisma/seed.ts` via `prisma db seed`, dedicated `npm run seed` script,
 
 **Decision**: The nginx Docker healthcheck uses `http://127.0.0.1/nginx-health` instead of `http://localhost/nginx-health`. In nginx:alpine, `localhost` resolves to IPv6 `[::1]` but nginx listens on IPv4 only (`listen 80;`), causing every healthcheck to fail with "Connection refused". Forcing `127.0.0.1` ensures the wget probe reaches the IPv4 listener.  
 **Decided by**: Post-audit fix session, 2026-05-24.
+
+---
+
+## Decisions made — 2026-05-28
+
+### Ownership violations — 403 vs 404
+
+**Decision**: All ownership violations on existing resources return `403 FORBIDDEN`. When a resource does not exist the response is `404 *_NOT_FOUND`. See `conventions.md → Authorization Conventions` for the full rationale. UUID v4 keys make 403 non-enumerable — IDs are not guessable — so 403 leaks no useful information. A session audit surfaced a recalled "Google Keep model" (404 for wrong owner) that was never actually a formal decision; on audit the code, tests, and `conventions.md` were all consistently 403. 403 is retained. Any new ownership check (including `listTasks`) must match this pattern.  
+**Decided by**: Session, 2026-05-28.
+
+---
+
+### Task list cursor ordering — createdAt + id vs id-only
+
+**Decision**: `GET /api/v1/boards/:id/tasks` uses `orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]` — oldest-first, `id` as tiebreaker for same-millisecond creates. This deviates from the implied `id`-only ordering in the Pagination decision (2026-05-25): UUID v4 ordering on `id` alone is non-chronological (random), which is correct for keyset pagination coverage but produces a task order users cannot reason about. The cursor shape is unchanged — `nextCursor` is still the last item's `id` string. Prisma positions the cursor in the sort order defined by `orderBy`, so a unique `id` cursor works correctly with a multi-field `orderBy`.  
+**Index note**: `@@index([boardId, createdAt])` should be added to `api/prisma/schema.prisma` before production deployment to support efficient `WHERE boardId = $1 ORDER BY createdAt` queries at scale. Deferred from this session — add it before any production-load migration.  
+**Decided by**: Session, 2026-05-28.

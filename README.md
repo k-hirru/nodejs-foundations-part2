@@ -91,15 +91,27 @@ Password constraints: 8–72 characters. The 72-char upper bound prevents bcrypt
 
 ### Boards — Bearer token required · rate-limited (300 req / 15 min per user)
 
-| Method | Path | Body | Success |
+| Method | Path | Body / Query | Success |
 |---|---|---|---|
-| GET | `/boards` | — | 200 + `Board[]` |
+| GET | `/boards` | `?page=1&pageSize=20` | 200 + `Board[]` + pagination |
 | POST | `/boards` | `{ name }` | 201 + `Board` |
 | GET | `/boards/:id` | — | 200 + `Board` |
 | PATCH | `/boards/:id` | `{ name }` | 200 + `Board` |
 | DELETE | `/boards/:id` | — | 204 (cascades tasks) |
+| GET | `/boards/:id/tasks` | `?cursor=<uuid>&limit=20` | 200 + `Task[]` + pagination |
 
 Board shape: `{ id, name, ownerId, createdAt }`
+
+**GET /boards pagination** (offset-based):
+- `page` — default `1`, min `1`
+- `pageSize` — default `20`, min `1`, max `100`
+- Response: `{ success: true, data: Board[], pagination: { total, page, pageSize } }`
+
+**GET /boards/:id/tasks pagination** (cursor-based, oldest-first):
+- `cursor` — optional UUID from the previous page's `nextCursor`
+- `limit` — default `20`, min `1`, max `100`
+- Response: `{ success: true, data: Task[], pagination: { nextCursor: string | null } }`
+- `nextCursor` is `null` on the last page
 
 ### Tasks — Bearer token required · rate-limited (300 req / 15 min per user)
 
@@ -234,12 +246,12 @@ docker compose up -d --build api
 | Suite | File | Tests |
 |---|---|---|
 | Auth (register · login · refresh · logout · account lockout) | `auth.test.ts` | 17 |
-| Boards (CRUD + access control) | `boards.test.ts` | 24 |
-| Tasks (CRUD + access control) | `tasks.test.ts` | 24 |
+| Boards (CRUD + access control + offset pagination) | `boards.test.ts` | 30 |
+| Tasks (CRUD + access control + cursor pagination) | `tasks.test.ts` | 31 |
 | Worker / AuditLog | `worker.test.ts` | 5 |
 | Error paths (500s · P2025 race conditions) | `error-paths.test.ts` | 10 |
 | Rate limiters (login · auth · api) | `z_rateLimiter.test.ts` | 5 |
-| **Total** | | **85** |
+| **Total** | | **98** |
 
 Tests run serially (`maxWorkers: 1`) to prevent Redis rate-limiter counters from bleeding across files. Each file calls `cleanDatabase()` in `beforeAll`, which deletes rows in FK-safe order and flushes `rl:*` and `lockout:*` Redis keys.
 

@@ -140,6 +140,83 @@ router.post('/', validateBody(createTaskSchema), createHandler);
 
 ---
 
+## Pagination
+
+Two patterns, assigned per entity. Never mix them on the same endpoint.
+
+### Query validation
+
+Use `validateQuery(schema)` from `middleware/validate.ts` — mirrors `validateBody` but parses `req.query` and stores the coerced result in `res.locals.query`. Does **not** reassign `req.query` (forward-safe for Express 5 where `req.query` is a read-only getter). Controllers read the validated result as `res.locals.query as TMyQueryType`.
+
+Failed validation → `422 VALIDATION_ERROR` with Zod's error message.
+
+### Offset pagination — Boards (`GET /api/v1/boards`)
+
+Boards are low-cardinality per user; offset pagination gives a stable total count useful for UI page controls.
+
+**Query params** (all optional, coerced from string):
+
+| Param | Default | Min | Max | Error |
+|---|---|---|---|---|
+| `page` | `1` | `1` | — | `page must be at least 1` |
+| `pageSize` | `20` | `1` | `100` | `pageSize must be between 1 and 100` |
+
+**Prisma call**:
+```typescript
+const skip = (page - 1) * pageSize;
+db.board.findMany({ where: { ownerId }, orderBy: { createdAt: 'asc' }, skip, take: pageSize });
+db.board.count({ where: { ownerId } });   // parallel Promise.all — no serial round-trip
+```
+
+**Response** — `pagination` is always present, even on single-page results:
+```json
+{
+  "success": true,
+  "data": [{ "id": "...", "name": "...", "ownerId": "...", "createdAt": "..." }],
+  "pagination": { "total": 42, "page": 1, "pageSize": 20 }
+}
+```
+
+### Cursor pagination — Board-scoped Tasks (`GET /api/v1/boards/:id/tasks`)
+
+Tasks are high-cardinality and frequently mutated; offset pagination skips/duplicates rows as inserts shift the window. Cursor pagination is O(1) regardless of dataset size.
+
+**Query params** (all optional, coerced from string):
+
+| Param | Default | Min | Max | Error |
+|---|---|---|---|---|
+| `cursor` | — | — | — | `cursor must be a valid UUID` (if provided) |
+| `limit` | `20` | `1` | `100` | `limit must be between 1 and 100` |
+
+**Ordering**: `orderBy: [{ createdAt: 'asc' }, { id: 'asc' }]` — oldest-first, `id` as tiebreaker for same-millisecond creates. See `decisions.md → Task list cursor ordering` for rationale.
+
+**Prisma call** — fetch `limit + 1` to determine `hasMore` without a second query:
+```typescript
+db.task.findMany({
+  where:   { boardId },
+  orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  take:    limit + 1,
+  cursor:  cursor !== undefined ? { id: cursor } : undefined,
+  skip:    cursor !== undefined ? 1 : 0,
+});
+// if results.length > limit → slice to limit, nextCursor = last item's id
+// otherwise → nextCursor = null (last page)
+```
+
+**Response** — `pagination` is always present:
+```json
+{
+  "success": true,
+  "data": [{ "id": "...", "title": "...", "status": "TODO", "priority": "MEDIUM", ... }],
+  "pagination": { "nextCursor": "a1b2c3d4-..." }
+}
+```
+`nextCursor` is `null` when no more pages exist. Clients pass it back as `?cursor=<nextCursor>` on the next request.
+
+**Ownership**: `assertBoardOwner` runs before the paginated query — 404 if board not found, 403 if wrong owner.
+
+---
+
 ## Prisma Conventions
 
 - Schema: `api/prisma/schema.prisma`

@@ -508,7 +508,7 @@
       "description": "Board CRUD as User A. All requests use {{accessToken}}. createdBoardId is set by POST and used throughout.",
       "item": [
         {
-          "name": "GET /boards \u2014 list own boards",
+          "name": "GET /boards \u2014 list own boards (page 1, default pageSize)",
           "request": {
             "method": "GET",
             "header": [
@@ -527,6 +527,20 @@
                 "api",
                 "v1",
                 "boards"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Page number (default 1, min 1)",
+                  "disabled": true
+                },
+                {
+                  "key": "pageSize",
+                  "value": "20",
+                  "description": "Items per page (default 20, min 1, max 100)",
+                  "disabled": true
+                }
               ]
             }
           },
@@ -546,6 +560,41 @@
               }
             }
           ]
+        },
+        {
+          "name": "GET /boards \u2014 list own boards (page 2, pageSize=1)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards?page=2&pageSize=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "boards"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "2",
+                  "description": "Page 2"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "1",
+                  "description": "One board per page"
+                }
+              ]
+            }
+          }
         },
         {
           "name": "POST /boards \u2014 create",
@@ -698,6 +747,78 @@
               }
             }
           ]
+        },
+        {
+          "name": "GET /boards/:id/tasks \u2014 first page (default limit)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards/{{createdBoardId}}/tasks",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "boards",
+                "{{createdBoardId}}",
+                "tasks"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Items per page (default 20, min 1, max 100)",
+                  "disabled": true
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "GET /boards/:id/tasks \u2014 second page (pass nextCursor from page 1)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/boards/{{createdBoardId}}/tasks?limit=1&cursor={{taskCursor}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "boards",
+                "{{createdBoardId}}",
+                "tasks"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "1",
+                  "description": "One task per page"
+                },
+                {
+                  "key": "cursor",
+                  "value": "{{taskCursor}}",
+                  "description": "UUID from previous page pagination.nextCursor"
+                }
+              ]
+            }
+          },
+          "response": []
         }
       ]
     },
