@@ -240,6 +240,71 @@ describe('PATCH /api/v1/boards/:id', () => {
   });
 });
 
+// ─── GET /api/v1/boards — pagination ─────────────────────────────────────────
+
+describe('GET /api/v1/boards — pagination', () => {
+  let paginToken: string;
+
+  beforeAll(async () => {
+    const user = await registerAndLogin('boards-paginate@example.com');
+    paginToken = user.accessToken;
+    await api.post('/api/v1/boards').set('Authorization', `Bearer ${paginToken}`).send({ name: 'Paginate Board 1' });
+    await api.post('/api/v1/boards').set('Authorization', `Bearer ${paginToken}`).send({ name: 'Paginate Board 2' });
+    await api.post('/api/v1/boards').set('Authorization', `Bearer ${paginToken}`).send({ name: 'Paginate Board 3' });
+  });
+
+  it('returns pagination metadata on default request', async () => {
+    const res = await api.get('/api/v1/boards').set('Authorization', `Bearer ${paginToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(Array.isArray(res.body.data)).toBe(true);
+    expect(res.body.data).toHaveLength(3);
+    expect(res.body.pagination).toMatchObject({ total: 3, page: 1, pageSize: 20 });
+  });
+
+  it('pageSize=1 returns one item with total reflecting all boards', async () => {
+    const res = await api.get('/api/v1/boards?pageSize=1').set('Authorization', `Bearer ${paginToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(res.body.pagination).toMatchObject({ total: 3, page: 1, pageSize: 1 });
+  });
+
+  it('page=2&pageSize=1 returns the second board', async () => {
+    const page1 = await api.get('/api/v1/boards?page=1&pageSize=1').set('Authorization', `Bearer ${paginToken}`);
+    const page2 = await api.get('/api/v1/boards?page=2&pageSize=1').set('Authorization', `Bearer ${paginToken}`);
+
+    expect(page2.status).toBe(200);
+    expect(page2.body.data).toHaveLength(1);
+    expect(page2.body.data[0].id).not.toBe(page1.body.data[0].id);
+    expect(page2.body.pagination).toMatchObject({ total: 3, page: 2, pageSize: 1 });
+  });
+
+  it('total matches actual count after creating N boards', async () => {
+    const res = await api.get('/api/v1/boards').set('Authorization', `Bearer ${paginToken}`);
+
+    expect(res.body.pagination.total).toBe(3);
+    expect(res.body.data).toHaveLength(3);
+  });
+
+  it('returns 422 VALIDATION_ERROR when page=0', async () => {
+    const res = await api.get('/api/v1/boards?page=0').set('Authorization', `Bearer ${paginToken}`);
+
+    expect(res.status).toBe(422);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('returns 422 VALIDATION_ERROR when pageSize=200', async () => {
+    const res = await api.get('/api/v1/boards?pageSize=200').set('Authorization', `Bearer ${paginToken}`);
+
+    expect(res.status).toBe(422);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+  });
+});
+
 // ─── DELETE /api/v1/boards/:id ───────────────────────────────────────────────
 
 describe('DELETE /api/v1/boards/:id', () => {

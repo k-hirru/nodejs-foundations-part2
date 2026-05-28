@@ -321,3 +321,111 @@ describe('DELETE /api/v1/tasks/:id', () => {
     expect(res.body.code).toBe('UNAUTHORIZED');
   });
 });
+
+// ─── GET /api/v1/boards/:id/tasks — cursor pagination ────────────────────────
+
+describe('GET /api/v1/boards/:id/tasks — cursor pagination', () => {
+  let paginToken: string;
+  let paginBoardId: string;
+
+  beforeAll(async () => {
+    const user = await registerAndLogin('tasks-paginate@example.com');
+    paginToken = user.accessToken;
+    const boardRes = await api
+      .post('/api/v1/boards')
+      .set('Authorization', `Bearer ${paginToken}`)
+      .send({ name: 'Paginate Board' });
+    paginBoardId = boardRes.body.data.id as string;
+    for (const title of ['Task Alpha', 'Task Beta', 'Task Gamma']) {
+      await api
+        .post('/api/v1/tasks')
+        .set('Authorization', `Bearer ${paginToken}`)
+        .send({ title, priority: 'MEDIUM', boardId: paginBoardId });
+    }
+  });
+
+  it('returns first page with default limit and nextCursor null when fewer than limit tasks', async () => {
+    const res = await api
+      .get(`/api/v1/boards/${paginBoardId}/tasks`)
+      .set('Authorization', `Bearer ${paginToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(Array.isArray(res.body.data)).toBe(true);
+    expect(res.body.data).toHaveLength(3);
+    expect(res.body.pagination.nextCursor).toBeNull();
+  });
+
+  it('limit=1 returns one task and a non-null nextCursor', async () => {
+    const res = await api
+      .get(`/api/v1/boards/${paginBoardId}/tasks?limit=1`)
+      .set('Authorization', `Bearer ${paginToken}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toHaveLength(1);
+    expect(typeof res.body.pagination.nextCursor).toBe('string');
+  });
+
+  it('cursor from first page returns second page', async () => {
+    const page1 = await api
+      .get(`/api/v1/boards/${paginBoardId}/tasks?limit=1`)
+      .set('Authorization', `Bearer ${paginToken}`);
+    const cursor = page1.body.pagination.nextCursor as string;
+
+    const page2 = await api
+      .get(`/api/v1/boards/${paginBoardId}/tasks?limit=1&cursor=${cursor}`)
+      .set('Authorization', `Bearer ${paginToken}`);
+
+    expect(page2.status).toBe(200);
+    expect(page2.body.data).toHaveLength(1);
+    expect(page2.body.data[0].id).not.toBe(page1.body.data[0].id);
+  });
+
+  it('traverses all 3 tasks via limit=1 with no duplicates, final nextCursor is null', async () => {
+    const ids: string[] = [];
+    let cursor: string | null = null;
+
+    for (let i = 0; i < 3; i++) {
+      const url = cursor
+        ? `/api/v1/boards/${paginBoardId}/tasks?limit=1&cursor=${cursor}`
+        : `/api/v1/boards/${paginBoardId}/tasks?limit=1`;
+      const res = await api.get(url).set('Authorization', `Bearer ${paginToken}`);
+      expect(res.status).toBe(200);
+      ids.push(res.body.data[0].id as string);
+      cursor = res.body.pagination.nextCursor as string | null;
+    }
+
+    expect(cursor).toBeNull();
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it('returns 403 FORBIDDEN when another user tries to paginate tasks', async () => {
+    const res = await api
+      .get(`/api/v1/boards/${paginBoardId}/tasks`)
+      .set('Authorization', `Bearer ${tokenB}`);
+
+    expect(res.status).toBe(403);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('FORBIDDEN');
+  });
+
+  it('returns 422 VALIDATION_ERROR when cursor is not a UUID', async () => {
+    const res = await api
+      .get(`/api/v1/boards/${paginBoardId}/tasks?cursor=not-a-uuid`)
+      .set('Authorization', `Bearer ${paginToken}`);
+
+    expect(res.status).toBe(422);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+  });
+
+  it('returns 422 VALIDATION_ERROR when limit=200', async () => {
+    const res = await api
+      .get(`/api/v1/boards/${paginBoardId}/tasks?limit=200`)
+      .set('Authorization', `Bearer ${paginToken}`);
+
+    expect(res.status).toBe(422);
+    expect(res.body.success).toBe(false);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+  });
+});

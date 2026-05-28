@@ -2,7 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library';
 import db from '../lib/db.js';
 import { AppError } from '../errors/AppError.js';
-import type { TBoardParams, TCreateBoardBody, TUpdateBoardBody } from '../routes/boards.js';
+import type { TBoardParams, TCreateBoardBody, TUpdateBoardBody, TListBoardsQuery, TListTasksQuery } from '../routes/boards.js';
 import { boardParamsSchema } from '../routes/boards.js';
 
 function parseBoardId(raw: unknown): string {
@@ -31,8 +31,18 @@ export async function listBoards(
 ): Promise<void> {
   try {
     const { userId } = res.locals.user;
-    const boards = await db.board.findMany({ where: { ownerId: userId } });
-    res.json({ success: true, data: boards });
+    const { page, pageSize } = res.locals.query as TListBoardsQuery;
+    const skip = (page - 1) * pageSize;
+    const [boards, total] = await Promise.all([
+      db.board.findMany({
+        where:   { ownerId: userId },
+        orderBy: { createdAt: 'asc' },
+        skip,
+        take:    pageSize,
+      }),
+      db.board.count({ where: { ownerId: userId } }),
+    ]);
+    res.json({ success: true, data: boards, pagination: { total, page, pageSize } });
   } catch (err: unknown) {
     next(err);
   }
@@ -108,6 +118,32 @@ export async function deleteBoard(
       next(new AppError('Board not found', 404, 'BOARD_NOT_FOUND'));
       return;
     }
+    next(err);
+  }
+}
+
+export async function listTasks(
+  req: Request<TBoardParams>,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const boardId = parseBoardId(req.params);
+    const { userId } = res.locals.user;
+    await assertBoardOwner(boardId, userId);
+    const { cursor, limit } = res.locals.query as TListTasksQuery;
+    const tasks = await db.task.findMany({
+      where:   { boardId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take:    limit + 1,
+      cursor:  cursor !== undefined ? { id: cursor } : undefined,
+      skip:    cursor !== undefined ? 1 : 0,
+    });
+    const hasMore    = tasks.length > limit;
+    const data       = hasMore ? tasks.slice(0, limit) : tasks;
+    const nextCursor = hasMore ? (data[data.length - 1]?.id ?? null) : null;
+    res.json({ success: true, data, pagination: { nextCursor } });
+  } catch (err: unknown) {
     next(err);
   }
 }
