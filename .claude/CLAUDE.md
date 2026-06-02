@@ -5,9 +5,10 @@ Production-grade task management API. Monorepo: `api/` (Express + Prisma) and `w
 ## Agent files
 | File | Contains |
 |---|---|
-| `.claude/agents/rules.md` | Hard rules — read before writing any code |
-| `.claude/agents/conventions.md` | Naming, scaffolds, API patterns, error handling, Docker |
-| `.claude/agents/decisions.md` | Open TBD questions — check before starting work in that area |
+| `.claude/rules.md` | Hard rules — read before writing any code |
+| `.claude/conventions.md` | Naming, scaffolds, API patterns, error handling, Docker |
+| `.claude/decisions.md` | Open TBD questions — check before starting work in that area |
+| `.claude/dev-tasks/README.md` | Work queue — backlog of client-readiness tasks with tiers, status, and sequencing notes |
 
 ---
 
@@ -30,7 +31,17 @@ Production-grade task management API. Monorepo: `api/` (Express + Prisma) and `w
 
 1. Read `rules.md` — especially if touching auth, DB, or error paths.
 2. Check `decisions.md` — if the work touches a TBD area, stop and surface the question.
-3. Run `npx tsc --noEmit` in `api/` and `worker/` to confirm clean baseline.
+3. If working from the backlog: read the task file in `.claude/dev-tasks/`, confirm all **Open decisions** are resolved, then proceed.
+4. Run `npx tsc --noEmit` in `api/` and `worker/` to confirm clean baseline.
+
+## Picking up a backlog task
+
+1. Open `.claude/dev-tasks/README.md` and choose a `todo` task.
+2. Read the task file (`NN-slug.md`). If **Open decisions** are listed and unresolved, do not write code — surface them first.
+3. Confirm the `file:line` citations in the **Problem** section still match the current code.
+4. Follow the Explore → Plan → Act → Verify cycle scoped to the task's **Scope** section.
+5. Tick all **Acceptance criteria** checkboxes before marking the task done.
+6. Update `.claude/dev-tasks/README.md` status column to `done`.
 
 ---
 
